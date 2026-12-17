@@ -1,0 +1,197 @@
+import 'package:flutter/material.dart';
+
+const blue = Color(0xff004ac6);
+const violet = Color(0xff8747f6);
+const green = Color(0xff006229);
+const red = Color(0xffba1a1a);
+const ink = Color(0xff191c1e);
+const muted = Color(0xff434655);
+const soft = Color(0xfff2f4f6);
+const heading = TextStyle(
+  fontSize: 28,
+  fontWeight: FontWeight.w700,
+  height: 1.28,
+  color: ink,
+);
+const titleStyle = TextStyle(
+  fontSize: 20,
+  fontWeight: FontWeight.w600,
+  height: 1.4,
+  color: ink,
+);
+const bodyStyle = TextStyle(fontSize: 14, height: 1.45, color: muted);
+const labelStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+const gutter = EdgeInsets.fromLTRB(16, 24, 16, 32);
+
+Widget photo(String name, {double? size, double? height, double radius = 16}) =>
+    ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: Image.asset(
+        'assets/stitch/$name.jpg',
+        width: size ?? double.infinity,
+        height: height ?? size,
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+        cacheWidth: size != null ? (size * 3).ceil() : 800,
+      ),
+    );
+
+Widget panel(
+  List<Widget> children, {
+  double padding = 16,
+  Color color = Colors.white,
+  double radius = 20,
+}) => Container(
+  width: double.infinity,
+  padding: EdgeInsets.all(padding),
+  decoration: BoxDecoration(
+    color: color,
+    borderRadius: BorderRadius.circular(radius),
+    boxShadow: const [
+      BoxShadow(color: Color(0x0b2563eb), offset: Offset(0, 4), blurRadius: 12),
+    ],
+  ),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: children,
+  ),
+);
+
+Widget badge(String text, {Color color = blue, Color? background}) => Container(
+  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+  decoration: BoxDecoration(
+    color: background ?? color.withValues(alpha: 0.1),
+    borderRadius: BorderRadius.circular(40),
+  ),
+  child: Text(
+    text,
+    style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
+  ),
+);
+
+Widget tileIcon(IconData icon, {Color color = blue, double radius = 14}) =>
+    Container(
+      width: 46,
+      height: 46,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: Icon(icon, color: color),
+    );
+
+Widget section(String text, {Widget? action}) => Row(
+  children: [
+    Expanded(child: Text(text, style: titleStyle)),
+    ?action,
+  ],
+);
+
+Widget searchBox(
+  String hint,
+  ValueChanged<String> onChanged, {
+  Widget? trailing,
+}) => TextField(
+  onChanged: onChanged,
+  decoration: InputDecoration(
+    hintText: hint,
+    prefixIcon: const Icon(Icons.search),
+    suffixIcon: trailing,
+    filled: true,
+    fillColor: soft,
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide.none,
+    ),
+  ),
+);
+
+void preview(BuildContext context, String feature) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('$feature is a design preview.'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+}
+
+Future<void> openPage(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+
+class GuardNavigation extends StatelessWidget {
+  const GuardNavigation({
+    super.key,
+    required this.index,
+    required this.select,
+    this.compact = false,
+  });
+  final int index;
+  final ValueChanged<int> select;
+  final bool compact;
+  static const items = [
+    ('Home', Icons.home_outlined, Icons.home),
+    ('Map', Icons.map_outlined, Icons.map),
+    ('Contacts', Icons.people_outline, Icons.people),
+    ('Tips', Icons.lightbulb_outline, Icons.lightbulb),
+    ('More', Icons.more_horiz, Icons.more_horiz),
+  ];
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.white,
+    elevation: 8,
+    borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        child: Row(
+          children: [
+            for (final (i, item) in items.indexed)
+              if (!compact || i != 3)
+                Expanded(
+                  child: Semantics(
+                    selected: index == i,
+                    button: true,
+                    child: InkWell(
+                      onTap: () => select(i),
+                      borderRadius: BorderRadius.circular(28),
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        decoration: BoxDecoration(
+                          color: index == i ? violet : null,
+                          borderRadius: BorderRadius.circular(30),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              index == i ? item.$3 : item.$2,
+                              color: index == i ? Colors.white : muted,
+                              size: 23,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              item.$1,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: index == i ? Colors.white : muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
