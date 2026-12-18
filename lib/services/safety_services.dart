@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -145,60 +144,6 @@ class SafetyStorage {
   );
 }
 
-typedef LocationResult = ({String status, Position? position});
-
-class SafetyLocation {
-  const SafetyLocation();
-
-  Future<LocationResult> get({required bool requestPermission}) async {
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        return (status: 'Location is turned off.', position: null);
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied && requestPermission) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.deniedForever) {
-        return (
-          status: 'Allow location in Android app settings to include it.',
-          position: null,
-        );
-      }
-      if (permission != LocationPermission.whileInUse &&
-          permission != LocationPermission.always) {
-        return (status: 'Location permission is optional.', position: null);
-      }
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 6),
-        ),
-      );
-      if (!position.latitude.isFinite ||
-          !position.longitude.isFinite ||
-          !position.accuracy.isFinite ||
-          position.accuracy <= 0 ||
-          position.accuracy > 1000 ||
-          DateTime.now().difference(position.timestamp) >
-              const Duration(minutes: 2)) {
-        return (
-          status: 'A recent, usable location was unavailable.',
-          position: null,
-        );
-      }
-      return (
-        status: 'Location ready (±${position.accuracy.round()} m).',
-        position: position,
-      );
-    } on TimeoutException {
-      return (status: 'Location lookup timed out.', position: null);
-    } on Exception {
-      return (status: 'Location is unavailable.', position: null);
-    }
-  }
-}
-
 enum Handoff { simulated, opened, unavailable }
 
 class SafetyCommunication {
@@ -224,13 +169,27 @@ class SafetyCommunication {
   }
 }
 
-String emergencyMessage(DateTime time, Position? position) {
-  final location = position == null
-      ? 'Location unavailable.'
-      : 'Location (±${position.accuracy.round()} m): '
-            'https://maps.google.com/?q=${position.latitude.toStringAsFixed(5)},'
-            '${position.longitude.toStringAsFixed(5)}';
-  return 'EMERGENCY SOS: I may be in danger and need assistance. '
-      'Please contact me immediately. ${time.toUtc().toIso8601String()} '
-      '$location Sent via GuardME.';
+enum SosTrigger { manual }
+
+String emergencyMessage(
+  DateTime time,
+  Position? position, {
+  SosTrigger trigger = SosTrigger.manual,
+  Duration? cachedAge,
+  bool approximate = false,
+}) {
+  final stamp = time.toUtc().toIso8601String();
+  final source = switch (trigger) {
+    SosTrigger.manual => 'Manual',
+  };
+  final prefix =
+      '[GuardME SOS] $source $stamp. I need help. Please contact me now.';
+  if (position == null) return '$prefix Location unavailable.';
+  final kind = cachedAge == null
+      ? 'Fix'
+      : 'Cached fix (${cachedAge.inSeconds}s old)';
+  final coords =
+      '${position.latitude.toStringAsFixed(5)},${position.longitude.toStringAsFixed(5)}';
+  return '$prefix $kind${approximate ? " (approximate)" : ""} '
+      '±${position.accuracy.ceil()} m: https://maps.google.com/?q=$coords';
 }

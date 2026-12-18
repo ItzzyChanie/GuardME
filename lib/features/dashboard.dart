@@ -96,9 +96,7 @@ class Dashboard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Text(
-            testMode
-                ? 'Test mode · Tap SOS to practice the three-second countdown.'
-                : 'Tap SOS to open emergency options after three seconds.',
+            'SOS simulation · Uses location if allowed. No SMS sent.',
             style: labelStyle,
             textAlign: TextAlign.center,
           ),
@@ -258,7 +256,7 @@ class Dashboard extends StatelessWidget {
           value: testMode,
           onChanged: setMode,
           title: const Text('Test mode'),
-          subtitle: const Text('Simulate messages and calls'),
+          subtitle: const Text('Simulate contact calls. SOS always simulates.'),
           secondary: const Icon(Icons.science_outlined),
         ),
       ],

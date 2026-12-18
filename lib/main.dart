@@ -127,11 +127,13 @@ class _SafetyHomeState extends State<_SafetyHome> {
       await showModalBottomSheet<void>(
         context: context,
         showDragHandle: true,
+        enableDrag: false,
         isScrollControlled: true,
         builder: (_) => FractionallySizedBox(
           heightFactor: 0.82,
           child: SosSheet(
             contacts: settings.recipients,
+            readSettings: widget.storage.read,
             testMode: settings.testMode,
             manageContacts: _manageContacts,
           ),

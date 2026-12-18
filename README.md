@@ -1,12 +1,75 @@
 # GuardME
 
-GuardME is an Android app for preparing an emergency text or opening the phone dialer.
+GuardME currently prepares a simulated SOS on Android. **SOS never contacts
+anyone.** It cannot be relied on for emergency notification.
 
 1. Open **Contacts** and add the trusted contacts you want available in SOS.
-2. Leave **Test mode** on to practice the countdown, cancellation, and simulated messaging and dialer flows.
-3. In live mode, choose a contact after the countdown to open an SMS draft. Review it and tap **Send** in Messages. You can also open the phone dialer and place a call there.
+2. Tap **SOS**. Cancel during the three seconds or while preparation continues.
+3. Review the eligible count and optionally expand the message. This can reveal
+   real coordinates on screen. Close SOS to discard the in-memory attempt.
+   Home's saved **Test mode** affects the separate Contacts dialer shortcut.
+   Keep it on during testing. SOS always uses the simulation dispatcher.
 
-Location is optional. GuardME checks for a recent location only during SOS and can prepare a message without it. The app keeps trusted contacts in encrypted local storage. The Messages and Phone apps handle sending and calling.
+## Part 2 accepted on December 18, 2026
+
+The project owner confirmed that all manual acceptance tests passed on
+their physical Android phone. Coverage included countdown cancellation,
+repeated activation, recipient selection, GPS and permission changes,
+offline fallback, navigation, minimization, restart and Part 1 contact
+regression. The checks below describe how to repeat the tests.
+
+**Known limitations.** Acceptance covers one Android device and simulated
+dispatch. GuardME does not send SMS, verify delivery, monitor in the
+background or track movement. The map link is a snapshot. Cached or
+approximate positions may differ substantially from the user's location.
+
+## Part 2 location policy
+
+With a selected contact, a one-shot foreground lookup runs alongside the
+countdown. Without permission, finish without coordinates. Choose **Allow
+location for next SOS** or change Android app permissions, then retry. There
+is no automatic permission prompt. No contacts means no location request.
+
+SafetyLocation defaults to a six-second total lookup budget, allowing up to
+three extra seconds for a new fix. It checks last-known data in parallel.
+Fresh readings may be up to 30 seconds old. Older readings and last-known
+results are labeled cached and discarded after five minutes. This gives a
+rough fallback indoors, but a moving commuter may already be far away.
+Reported accuracy must be positive and at most 5 km to allow approximate
+access while filtering very broad fixes. Mock, future and invalid fixes are
+ignored. Access precision and measured accuracy are separate. Coordinates
+are static. Opening a map elsewhere may require data. Times use UTC.
+SMS length and Unicode (including ±) may require multiple segments in Part 3.
+
+Before simulation, re-read encrypted settings (three-second timeout) and
+retain only eligible, unchanged ID/number pairs from activation. No payload
+is persisted. Back, dismissal, hiding or pausing cancels pending work.
+Restart never resumes an attempt. This is a foreground workflow only.
+
+## Part 2 checks on a physical phone
+
+1. Enable Test mode. Temporarily exclude all contacts. Tap SOS. Expect a
+   setup action after three seconds, no dispatch and no GPS prompt.
+2. Include one contact, then multiple. Repeat SOS and compare each count to
+   Home. Preview the manual UTC alert and verify **No SMS sent**. Neither
+   Messages nor Phone should open. No contact numbers should appear.
+3. Tap SOS rapidly. Expect one sheet. Cancel at 3, 2 and 1 on separate
+   attempts. Wait ten seconds each time. No result should appear.
+4. Try Android Back during countdown. Reopen SOS and minimize immediately.
+   Return after ten seconds. Expect cancellation, never a resumed result.
+   Close and force-stop after cancellation. Reopen to Home with no pending SOS.
+5. With device location on, deny permission, then test approximate and
+   precise access separately in Android Settings > Apps > GuardME >
+   Permissions > Location. Start a new attempt each time. Denial should
+   give a location-free preview. Check the access label, accuracy and map
+   coordinates when a fix is obtained. Check that a grant does not retry SOS.
+6. Turn device location off. Expect a settings action and location-free
+   preview. Restore location, disable Wi-Fi and mobile data and repeat.
+   Expect a fix, labeled cache or location-free preview without network errors.
+7. With weak reception, cancel after countdown while still preparing. Repeat
+   and wait. Expect a cached age and accuracy or no coordinates if a fresh
+   fix is unavailable. No unbounded spinner. Restore original settings,
+   connectivity and contact selections. Repeat the contact checks below.
 
 For local development, run `flutter test --concurrency=1` and `flutter run -d <device-id>` with a physical Android phone connected over USB.
 
@@ -48,7 +111,7 @@ to other apps in live mode. Validation checks syntax only, not reachability.
 
 ## Stitch preview
 
-Home opens first for quick access to SOS. Tap SOS to start a cancellable three-second countdown. The Settings preview does not change this timer. The Test mode switch on Home controls the actual SOS and trusted contact handoffs.
+Home opens first for quick access to SOS. Tap SOS to start a cancellable three-second countdown. The Settings preview does not change this timer. Monitoring, detection, siren, discreet mode and SMS switches are inactive previews.
 
 The map, nearby places, safety scores, alerts, analytics and profile use sample data. Monitoring is inactive. Account screens do not accept credentials. Reports are discarded when the form closes. Hotline shortcuts, directions and premium services are previews.
 

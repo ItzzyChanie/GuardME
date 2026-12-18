@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../../services/safety_location.dart';
 import '../../services/safety_services.dart';
+import '../../services/sos_coordinator.dart';
 
 class SosSheet extends StatefulWidget {
   const SosSheet({
@@ -12,240 +14,190 @@ class SosSheet extends StatefulWidget {
     required this.contacts,
     required this.testMode,
     required this.manageContacts,
-    this.location = const SafetyLocation(),
+    required this.readSettings,
+    this.location,
   });
 
   final List<TrustedContact> contacts;
   final bool testMode;
   final VoidCallback manageContacts;
-  final SafetyLocation location;
+  final Future<SafetySettings> Function() readSettings;
+  final SafetyLocation? location;
 
   @override
   State<SosSheet> createState() => _SosSheetState();
 }
 
 class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
-  late final SafetyCommunication _communication = SafetyCommunication(
-    testMode: widget.testMode,
-  );
-  final _startedAt = DateTime.now();
-  Timer? _timer;
-  int _remaining = 3;
-  bool _lookingUp = false;
-  bool _opening = false;
-  String? _status;
-  String _locationStatus = 'You can prepare a message without location.';
-  Position? _position;
+  late final SosCoordinator sos;
+  bool _requested = false;
+  String? _notice;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(HapticFeedback.mediumImpact());
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      setState(() => _remaining--);
-      if (_remaining != 0) return;
-      timer.cancel();
-      unawaited(HapticFeedback.selectionClick());
-      if (!widget.testMode && widget.contacts.isNotEmpty) {
-        unawaited(_locate(requestPermission: false));
-      }
-    });
+    sos = SosCoordinator(
+      contacts: widget.contacts,
+      readSettings: widget.readSettings,
+      location: widget.location,
+    )..start();
+    unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_remaining > 0 && state == AppLifecycleState.paused) _cancel();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      sos.cancel();
+    }
   }
 
-  void _cancel() {
-    _timer?.cancel();
+  void _close() {
+    sos.cancel();
     if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
   }
 
-  Future<void> _locate({required bool requestPermission}) async {
-    if (_lookingUp || widget.testMode) return;
-    setState(() => _lookingUp = true);
-    final result = await widget.location.get(
-      requestPermission: requestPermission,
-    );
-    if (!mounted) return;
-    setState(() {
-      _lookingUp = false;
-      _position = result.position;
-      _locationStatus = result.status;
-    });
-  }
-
-  Future<void> _open({String? phone, required bool sms}) async {
-    if (_opening) return;
-    setState(() {
-      _opening = true;
-      _status = null;
-    });
-    final result = widget.testMode
-        ? Handoff.simulated
-        : sms
-        ? await _communication.sms(
-            phone!,
-            emergencyMessage(_startedAt, _position),
-          )
-        : await _communication.dial(phone);
-    if (!mounted) return;
-    setState(() {
-      _opening = false;
-      _status = switch (result) {
-        Handoff.simulated =>
-          sms
-              ? 'Test complete. Simulated message preparation.'
-              : 'Test complete. Simulated dialer handoff.',
-        Handoff.opened =>
-          sms
-              ? 'Messages opened. Review the draft and tap Send there.'
-              : 'Dialer opened. Place the call there.',
-        Handoff.unavailable =>
-          sms
-              ? 'Could not open Messages. Try the dialer below.'
-              : 'Could not open the dialer.',
-      };
-    });
+  Future<void> _configure(LocationIssue issue) async {
+    String message;
+    try {
+      if (issue == LocationIssue.permission && !_requested) {
+        setState(() => _requested = true);
+        final permission = await Geolocator.requestPermission();
+        message =
+            permission == LocationPermission.whileInUse ||
+                permission == LocationPermission.always
+            ? 'Permission granted. Start a new SOS to include location.'
+            : 'Permission denied. You can change it in app settings.';
+      } else {
+        final opened = issue == LocationIssue.disabled
+            ? await Geolocator.openLocationSettings()
+            : await Geolocator.openAppSettings();
+        message = opened
+            ? 'Start a new SOS after changing settings.'
+            : 'Could not open settings.';
+      }
+    } catch (_) {
+      message = 'Check location access in device settings.';
+    }
+    if (mounted) setState(() => _notice = message);
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    sos.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final countdown = _remaining > 0;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.testMode)
-              Text(
-                'TEST MODE',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.primary,
+  Widget build(BuildContext context) => PopScope(
+    onPopInvokedWithResult: (popped, _) {
+      if (popped) sos.cancel();
+    },
+    child: ListenableBuilder(
+      listenable: sos,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final countdown = sos.state == SosState.countdown;
+        final issue = sos.fix?.issue;
+        final alert = sos.payload;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  widget.testMode ? 'TEST MODE · SIMULATION' : 'SOS SIMULATION',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
                 ),
-              ),
-            Text(
-              countdown ? 'Preparing SOS' : 'Emergency options',
-              style: theme.textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 16),
-            if (countdown) ...[
-              Semantics(
-                liveRegion: true,
-                label: 'Opening emergency options in $_remaining seconds',
-                child: ExcludeSemantics(
-                  child: Text(
-                    '$_remaining',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.displayLarge?.copyWith(
-                      color: theme.colorScheme.error,
+                Text(
+                  sos.active ? 'Preparing SOS' : 'Emergency options',
+                  style: theme.textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 16),
+                if (countdown)
+                  Semantics(
+                    liveRegion: true,
+                    label: 'Preparing alert in ${sos.remaining} seconds',
+                    child: ExcludeSemantics(
+                      child: Text(
+                        '${sos.remaining}',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.displayLarge?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.tonal(
-                onPressed: _cancel,
-                child: const Text('Cancel SOS'),
-              ),
-            ] else ...[
-              if (widget.testMode)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    'Practice with a simulated recipient and dialer.',
+                if (sos.active) ...[
+                  const SizedBox(height: 16),
+                  FilledButton.tonal(
+                    onPressed: _close,
+                    child: const Text('Cancel SOS'),
                   ),
-                )
-              else if (widget.contacts.isNotEmpty) ...[
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    _lookingUp ? 'Looking up location…' : _locationStatus,
+                  const SizedBox(height: 12),
+                  Text(
+                    widget.contacts.isEmpty
+                        ? 'No emergency contacts selected.'
+                        : 'Checking location and emergency contacts…',
                   ),
-                ),
-                if (!_lookingUp && _position == null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => _locate(requestPermission: true),
-                      icon: const Icon(Icons.my_location),
-                      label: const Text('Add location'),
+                ] else ...[
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(switch (sos.state) {
+                      SosState.cancelled => 'SOS cancelled. No SMS sent.',
+                      SosState.failed =>
+                        'Could not prepare the simulation. Close SOS and try again. No SMS sent.',
+                      SosState.noContacts =>
+                        'No eligible emergency contacts. No SMS sent.',
+                      SosState.simulated => 'Test completed. No SMS sent.',
+                      _ => 'Checking simulated alert…',
+                    }, style: theme.textTheme.titleMedium),
+                  ),
+                  if (sos.state == SosState.noContacts)
+                    TextButton(
+                      onPressed: () {
+                        _close();
+                        widget.manageContacts();
+                      },
+                      child: const Text('Manage trusted contacts'),
                     ),
-                  ),
+                  if (sos.state == SosState.simulated && alert != null) ...[
+                    const SizedBox(height: 12),
+                    Text('Eligible contacts: ${alert.recipients.length}'),
+                    Text(alert.location.detail),
+                    if (issue == LocationIssue.permission ||
+                        issue == LocationIssue.blocked ||
+                        issue == LocationIssue.disabled)
+                      TextButton.icon(
+                        onPressed: () => _configure(issue!),
+                        icon: const Icon(Icons.my_location),
+                        label: Text(
+                          issue == LocationIssue.permission && !_requested
+                              ? 'Allow location for next SOS'
+                              : 'Open location settings',
+                        ),
+                      ),
+                    if (_notice != null) Text(_notice!),
+                    ExpansionTile(
+                      title: const Text('Preview simulated message'),
+                      children: [Text(alert.message)],
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  TextButton(onPressed: _close, child: const Text('Close SOS')),
+                ],
               ],
-              if (widget.testMode)
-                FilledButton.icon(
-                  onPressed: _opening ? null : () => _open(sms: true),
-                  icon: const Icon(Icons.sms_outlined),
-                  label: const Text('Simulate opening Messages'),
-                )
-              else if (widget.contacts.isEmpty) ...[
-                const Text(
-                  'Select at least one trusted contact to prepare an SMS.',
-                ),
-                TextButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    widget.manageContacts();
-                  },
-                  child: const Text('Manage trusted contacts'),
-                ),
-              ] else
-                for (final contact in widget.contacts)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: FilledButton.icon(
-                      onPressed: _opening
-                          ? null
-                          : () => _open(phone: contact.phone, sms: true),
-                      icon: const Icon(Icons.sms_outlined),
-                      label: Text('Text ${contact.name}'),
-                    ),
-                  ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _opening ? null : () => _open(sms: false),
-                icon: const Icon(Icons.phone_outlined),
-                label: Text(
-                  widget.testMode
-                      ? 'Simulate opening dialer'
-                      : 'Open phone dialer',
-                ),
-              ),
-              if (!widget.testMode)
-                for (final contact in widget.contacts)
-                  TextButton(
-                    onPressed: _opening
-                        ? null
-                        : () => _open(phone: contact.phone, sms: false),
-                    child: Text('Dial ${contact.name}'),
-                  ),
-              if (_status != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Semantics(liveRegion: true, child: Text(_status!)),
-                ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: _opening ? null : _cancel,
-                child: const Text('Close SOS'),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }

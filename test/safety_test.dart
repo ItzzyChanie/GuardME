@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:guardme/features/sos/sos_sheet.dart';
 import 'package:guardme/main.dart';
 import 'package:guardme/services/safety_services.dart';
+import 'package:guardme/services/safety_location.dart';
 
 class _MemoryStorage extends SafetyStorage {
   SafetySettings settings = const SafetySettings();
@@ -18,8 +19,8 @@ class _MemoryStorage extends SafetyStorage {
 
 class _UnavailableLocation extends SafetyLocation {
   @override
-  Future<LocationResult> get({required bool requestPermission}) async =>
-      (status: 'Location lookup timed out.', position: null);
+  Future<LocationResult> get() async =>
+      const LocationResult.missing(LocationIssue.timeout);
 }
 
 void main() {
@@ -148,57 +149,62 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Simulate opening Messages'));
-    await tester.pumpAndSettle();
     expect(
-      find.text('Test complete. Simulated message preparation.'),
+      find.textContaining('No eligible emergency contacts'),
       findsOneWidget,
     );
-    await tester.tap(find.text('Simulate opening dialer'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Test complete. Simulated dialer handoff.'),
-      findsOneWidget,
-    );
+    const practice = SafetyCommunication(testMode: true);
+    expect(await practice.sms('000', 'test'), Handoff.simulated);
+    expect(await practice.dial(), Handoff.simulated);
     expect(calls, isEmpty);
   });
 
-  testWidgets('location failure still leaves a usable draft and dialer', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SosSheet(
-            contacts: [TrustedContact(name: 'Example', phone: '000')],
-            testMode: false,
-            location: _UnavailableLocation(),
-            manageContacts: () {},
+  testWidgets(
+    'location failure still prepares a draft without opening external apps',
+    (tester) async {
+      final settings = SafetySettings(
+        contacts: [TrustedContact(name: 'Example', phone: '+12025550104')],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SosSheet(
+              contacts: settings.recipients,
+              readSettings: () async => settings,
+              testMode: false,
+              location: _UnavailableLocation(),
+              manageContacts: () {},
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
-    expect(find.text('Location lookup timed out.'), findsOneWidget);
-    expect(calls, isEmpty);
+      );
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('Location lookup timed out.'), findsOneWidget);
+      expect(find.text('Test completed. No SMS sent.'), findsOneWidget);
+      await tester.tap(find.text('Preview simulated message'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Location unavailable.'), findsOneWidget);
+      expect(calls, isEmpty);
+    },
+  );
 
-    await tester.tap(find.text('Text Example'));
-    await tester.pumpAndSettle();
-    expect(calls.single.method, 'sms');
-    expect(calls.single.arguments['phone'], '000');
-    expect(calls.single.arguments['body'], contains('Location unavailable.'));
-    expect(
-      find.text('Messages opened. Review the draft and tap Send there.'),
-      findsOneWidget,
-    );
-
-    await tester.tap(find.text('Open phone dialer'));
-    await tester.pumpAndSettle();
-    expect(calls.last.method, 'dial');
-    expect(calls.last.arguments['phone'], isNull);
-  });
-
+  test(
+    'legacy communication adapter sends a location-free draft to the mock channel',
+    () async {
+      const adapter = SafetyCommunication(testMode: false);
+      expect(
+        await adapter.sms('000', emergencyMessage(DateTime.utc(2026), null)),
+        Handoff.opened,
+      );
+      expect(calls.single.method, 'sms');
+      expect(calls.single.arguments['phone'], '000');
+      expect(calls.single.arguments['body'], contains('Location unavailable.'));
+      expect(await adapter.dial(), Handoff.opened);
+      expect(calls.last.method, 'dial');
+      expect(calls.last.arguments['phone'], isNull);
+    },
+  );
   testWidgets('saving a contact updates SOS readiness through storage', (
     tester,
   ) async {
@@ -220,7 +226,7 @@ void main() {
     expect(find.text('1 trusted contact selected.'), findsOneWidget);
   });
 
-  testWidgets('live SOS without contacts can still hand off to the dialer', (
+  testWidgets('SOS without contacts stays simulated with test mode off', (
     tester,
   ) async {
     final storage = _MemoryStorage()
@@ -234,9 +240,12 @@ void main() {
     expect(find.text('Manage trusted contacts').last, findsOneWidget);
     expect(calls, isEmpty);
 
-    await tester.tap(find.text('Open phone dialer'));
+    expect(find.text('Open phone dialer'), findsNothing);
     await tester.pumpAndSettle();
-    expect(calls.single.method, 'dial');
-    expect(calls.single.arguments['phone'], isNull);
+    expect(calls, isEmpty);
+    expect(
+      find.textContaining('No eligible emergency contacts'),
+      findsOneWidget,
+    );
   });
 }

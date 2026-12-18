@@ -1,0 +1,255 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:guardme/services/safety_location.dart';
+import 'package:guardme/services/safety_services.dart';
+import 'package:guardme/services/sos_coordinator.dart';
+import 'package:guardme/features/sos/sos_sheet.dart';
+
+final time = DateTime.utc(2026, 12, 17, 3, 4, 5);
+Position point(int seconds, {double error = 80, bool mock = false}) => Position(
+  // Synthetic origin, never a recorded device position.
+  latitude: 0,
+  longitude: 0,
+  timestamp: time.subtract(Duration(seconds: seconds)),
+  accuracy: error,
+  altitude: 0,
+  altitudeAccuracy: 0,
+  heading: 0,
+  headingAccuracy: 0,
+  speed: 0,
+  speedAccuracy: 0,
+  isMocked: mock,
+);
+
+class FakeProvider extends LocationProvider {
+  final controller = StreamController<Position>();
+  LocationPermission access = LocationPermission.whileInUse;
+  bool on = true;
+  Position? cache;
+  LocationAccuracyStatus level = LocationAccuracyStatus.precise;
+  @override
+  Future<bool> enabled() async => on;
+  @override
+  Future<LocationPermission> permission() async => access;
+  @override
+  Future<LocationAccuracyStatus> precision() async => level;
+  @override
+  Future<Position?> last() async => cache;
+  @override
+  Stream<Position> positions() => controller.stream;
+}
+
+class Capture implements SosDispatcher {
+  final calls = <SosPayload>[];
+  bool fail = false;
+  @override
+  Future<Handoff> dispatch(SosPayload alert) async {
+    calls.add(alert);
+    if (fail) throw StateError('simulation failed');
+    return const SimulationDispatcher().dispatch(alert);
+  }
+}
+
+void main() {
+  late FakeProvider provider;
+  late Capture capture;
+  late SafetySettings saved;
+  late TrustedContact first, second;
+  const countdown = Duration(seconds: 3);
+  const budget = Duration(seconds: 6);
+  setUp(() {
+    provider = FakeProvider();
+    capture = Capture();
+    first = TrustedContact(name: 'A', phone: '+12025550103');
+    second = TrustedContact(name: 'B', phone: '+12025550100');
+    saved = SafetySettings(contacts: [first, second]);
+  });
+  SosCoordinator event({Future<SafetySettings> Function()? read}) {
+    final location = SafetyLocation(provider: provider, now: () => time);
+    final sos = SosCoordinator(
+      contacts: saved.recipients,
+      readSettings: read ?? () async => saved,
+      location: location,
+      dispatcher: capture,
+    );
+    addTearDown(sos.dispose);
+    return sos;
+  }
+
+  testWidgets(
+    'one event, concurrent approximate fix, three seconds, one verified payload',
+    (tester) async {
+      provider.level = LocationAccuracyStatus.reduced;
+      final sos = event()..start();
+      final id = sos.id;
+      sos.start();
+      expect(sos.remaining, 3);
+      await tester.pump();
+      expect(provider.controller.hasListener, isTrue);
+      provider.controller.add(point(2));
+      await tester.pump(const Duration(milliseconds: 2999));
+      expect(provider.controller.hasListener, isFalse);
+      expect(sos.remaining, 1);
+      expect(capture.calls, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      sos.start();
+      final payload = capture.calls.single;
+      expect(payload.id, id);
+      expect(payload.recipients, [first, second]);
+      expect(
+        payload.message,
+        contains('Manual ${sos.created.toUtc().toIso8601String()}'),
+      );
+      expect(payload.message, contains('approximate'));
+      expect(
+        payload.message,
+        contains('https://maps.google.com/?q=0.00000,0.00000'),
+      );
+      expect(sos.state, SosState.simulated);
+    },
+  );
+
+  testWidgets('timeout uses labeled cache; ignores weak or mocked readings', (
+    tester,
+  ) async {
+    provider.cache = point(120);
+    final sos = event()..start();
+    provider.controller.add(point(1, error: 6000));
+    provider.controller.add(point(1, mock: true));
+    await tester.pump(countdown);
+    expect(sos.state, SosState.preparing);
+    await tester.pump(countdown);
+    expect(capture.calls.single.message, contains('Cached fix (120s old)'));
+    expect(capture.calls.single.message, contains('±80 m'));
+    expect(provider.controller.hasListener, isFalse);
+  });
+
+  for (final stale in [true, false]) {
+    testWidgets('timeout without usable cache (stale: $stale)', (tester) async {
+      if (stale) provider.cache = point(301);
+      final sos = event()..start();
+      await tester.pump(budget);
+      expect(sos.fix?.issue, LocationIssue.timeout);
+      expect(capture.calls.single.message, contains('Location unavailable.'));
+      expect(capture.calls.single.message, isNot(contains('https')));
+    });
+  }
+
+  for (final issue in [
+    LocationIssue.disabled,
+    LocationIssue.permission,
+    LocationIssue.blocked,
+  ]) {
+    testWidgets('continues without a fix for $issue', (tester) async {
+      provider.on = issue != LocationIssue.disabled;
+      provider.access = issue == LocationIssue.blocked
+          ? LocationPermission.deniedForever
+          : LocationPermission.denied;
+      final sos = event()..start();
+      await tester.pump(countdown);
+      expect(sos.fix?.issue, issue);
+      expect(provider.controller.hasListener, isFalse);
+      expect(capture.calls.single.location.position, isNull);
+    });
+  }
+
+  testWidgets('cancel during preparation releases GPS and ignores late fixes', (
+    tester,
+  ) async {
+    final old = event()..start();
+    await tester.pump(countdown);
+    expect(old.state, SosState.preparing);
+    old.cancel();
+    expect(provider.controller.hasListener, isFalse);
+    final previous = provider;
+    provider = FakeProvider()..on = false;
+    final next = event()..start();
+    previous.controller.add(point(1));
+    await tester.pump(budget);
+    expect(old.state, SosState.cancelled);
+    expect(next.id, isNot(old.id));
+    expect(capture.calls.single.id, next.id);
+    expect(next.fix?.position, isNull);
+  });
+
+  testWidgets(
+    'revalidation excludes deleted, disabled, added and renumbered contacts',
+    (tester) async {
+      provider.on = false;
+      final third = TrustedContact(name: 'C', phone: '+12025550101');
+      saved = saved.upsert(third);
+      final sos = event()..start();
+      saved = saved
+          .remove(first.id)
+          .upsert(
+            TrustedContact(
+              id: second.id,
+              name: 'B',
+              phone: second.phone,
+              selected: false,
+            ),
+          )
+          .upsert(
+            TrustedContact(id: third.id, name: 'C', phone: '+12025550102'),
+          )
+          .upsert(TrustedContact(name: 'D', phone: first.phone));
+      await tester.pump(countdown);
+      expect(sos.state, SosState.noContacts);
+      expect(capture.calls, isEmpty);
+    },
+  );
+
+  testWidgets('cancellation while re-reading storage prevents handoff', (
+    tester,
+  ) async {
+    provider.on = false;
+    final pending = Completer<SafetySettings>();
+    final sos = event(read: () => pending.future)..start();
+    await tester.pump(countdown);
+    sos.cancel();
+    pending.complete(saved);
+    await tester.pump();
+    expect(sos.state, SosState.cancelled);
+    expect(capture.calls, isEmpty);
+  });
+
+  testWidgets('failure is terminal and cannot retry the same dispatch', (
+    tester,
+  ) async {
+    provider.on = false;
+    capture.fail = true;
+    final sos = event()..start();
+    await tester.pump(countdown);
+    sos.start();
+    await tester.pump(budget);
+    expect(sos.state, SosState.failed);
+    expect(capture.calls, hasLength(1));
+  });
+
+  testWidgets('minimization cancels the active modal and never resumes it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SosSheet(
+            contacts: saved.recipients,
+            readSettings: () async => saved,
+            location: SafetyLocation(provider: provider, now: () => time),
+            testMode: true,
+            manageContacts: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(budget);
+    expect(find.textContaining('SOS cancelled'), findsOneWidget);
+    expect(provider.controller.hasListener, isFalse);
+  });
+}
