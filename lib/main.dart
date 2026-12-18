@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'services/sos_coordinator.dart';
+import 'services/safety_location.dart';
+import 'services/automatic_location.dart';
+import 'dart:async';
 
 import 'ui.dart';
 import 'features/dashboard.dart';
@@ -69,7 +74,22 @@ class _SafetyHome extends StatefulWidget {
   State<_SafetyHome> createState() => _SafetyHomeState();
 }
 
-class _SafetyHomeState extends State<_SafetyHome> {
+class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
+  late final locationStore = LastKnownLocationStore(storage: widget.storage);
+  late final automatic = AutomaticLocation(locationStore);
+  void _syncRefresh() {
+    final settings = _settings;
+    if (_sosOpen ||
+        settings == null ||
+        !settings.saveLocation ||
+        !settings.autoRefresh) {
+      automatic.disable();
+    } else if (WidgetsBinding.instance.lifecycleState ==
+        AppLifecycleState.resumed) {
+      unawaited(automatic.enable());
+    }
+  }
+
   SafetySettings? _settings;
   bool _loadFailed = false;
   bool _saving = false;
@@ -79,13 +99,39 @@ class _SafetyHomeState extends State<_SafetyHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncRefresh();
+      unawaited(_cleanup());
+    }
+  }
+
+  Future<void> _cleanup() async {
+    try {
+      await locationStore.inspect();
+    } catch (_) {
+      /* Retry on the next foreground access. */
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    automatic.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
     try {
       final settings = await widget.storage.read();
       if (mounted) setState(() => _settings = settings);
+      if (mounted) _syncRefresh();
+      unawaited(_cleanup());
     } catch (_) {
       if (mounted) setState(() => _loadFailed = true);
     }
@@ -97,6 +143,7 @@ class _SafetyHomeState extends State<_SafetyHome> {
     try {
       await widget.storage.write(settings);
       if (mounted) setState(() => _settings = settings);
+      if (mounted) _syncRefresh();
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -105,9 +152,21 @@ class _SafetyHomeState extends State<_SafetyHome> {
   Future<void> _setTestMode(bool enabled) async {
     final settings = _settings!;
     try {
-      await _save(
-        SafetySettings(contacts: settings.contacts, testMode: enabled),
-      );
+      if (kDebugMode &&
+          !enabled &&
+          await smsChannel.invokeMethod<bool>('testMode', {'enabled': false}) !=
+              true) {
+        throw StateError('Could not arm diagnostic SMS');
+      }
+      await _save(settings.configure(testMode: enabled));
+      if (kDebugMode && enabled) {
+        // Simulation is already enforced by the saved setting.
+        try {
+          await smsChannel.invokeMethod<bool>('testMode', {'enabled': true});
+        } on Exception {
+          return;
+        }
+      }
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -121,8 +180,9 @@ class _SafetyHomeState extends State<_SafetyHome> {
   void _manageContacts() => _select(2);
 
   Future<void> _showSos(SafetySettings settings) async {
-    if (_sosOpen) return;
+    if (_sosOpen || _saving || settings != _settings) return;
     _sosOpen = true;
+    _syncRefresh();
     try {
       await showModalBottomSheet<void>(
         context: context,
@@ -132,8 +192,16 @@ class _SafetyHomeState extends State<_SafetyHome> {
         builder: (_) => FractionallySizedBox(
           heightFactor: 0.82,
           child: SosSheet(
+            location: SafetyLocation(
+              store: locationStore,
+              provider: profileD3 && !settings.testMode
+                  ? const SavedOnlyProvider()
+                  : const LocationProvider(),
+            ),
+            restoreMode: () => _setTestMode(true),
             contacts: settings.recipients,
             readSettings: widget.storage.read,
+            authorized: settings.smsAuthorized,
             testMode: settings.testMode,
             manageContacts: _manageContacts,
           ),
@@ -141,11 +209,13 @@ class _SafetyHomeState extends State<_SafetyHome> {
       );
     } finally {
       _sosOpen = false;
+      if (mounted) _syncRefresh();
     }
   }
 
   Widget _page(SafetySettings settings) => switch (_tab) {
     0 => Dashboard(
+      authorized: settings.smsAuthorized,
       activate: () => _showSos(settings),
       testMode: settings.testMode,
       setMode: _saving ? null : _setTestMode,
@@ -158,6 +228,10 @@ class _SafetyHomeState extends State<_SafetyHome> {
     2 => ContactsPage(settings: settings, save: _save),
     3 => Guides(contacts: _manageContacts),
     _ => MorePage(
+      settings: () => _settings!,
+      locationStore: locationStore,
+      automatic: automatic,
+      save: _save,
       select: _select,
       alternate: _alternate,
       changeHome: () => setState(() {

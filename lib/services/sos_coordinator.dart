@@ -3,16 +3,29 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
+import 'link_free_sms.dart';
 import 'safety_location.dart';
 import 'safety_services.dart';
+
+part 'emergency_sms.dart';
 
 enum SosState {
   idle,
   countdown,
   preparing,
   ready,
+  disabled,
+  singleRequired,
+  submitting,
+  awaiting,
+  sent,
+  delivered,
+  deliveryFailed,
+  partial,
+  unknown,
   simulated,
   noContacts,
   failed,
@@ -26,13 +39,16 @@ class SosPayload {
     required this.created,
     required this.recipients,
     required this.location,
-  }) : message = emergencyMessage(
-         created,
-         location.position,
-         trigger: trigger,
-         cachedAge: location.cached ? location.age : null,
-         approximate: location.precision == LocationAccuracyStatus.reduced,
-       );
+  }) : message = kDebugMode
+           ? profileD(location, created)
+           : emergencyMessage(
+               created,
+               location.position,
+               trigger: trigger,
+               cachedAge: location.cached ? location.age : null,
+               approximate:
+                   location.precision == LocationAccuracyStatus.reduced,
+             );
 
   final String id, message;
   final SosTrigger trigger;
@@ -53,7 +69,9 @@ class SimulationDispatcher implements SosDispatcher {
     final numbers = <String>{};
     if (payload.id.isEmpty ||
         payload.recipients.isEmpty ||
-        !payload.message.startsWith('[GuardME SOS]') ||
+        !payload.message.startsWith(
+          kDebugMode ? testHeader : emergencyOpening,
+        ) ||
         payload.recipients.any(
           (c) =>
               !c.valid ||
@@ -72,6 +90,13 @@ class SosCoordinator extends ChangeNotifier {
     required List<TrustedContact> contacts,
     required this.readSettings,
     SafetyLocation? location,
+    this.expectedSub = const int.fromEnvironment(
+      'GUARDME_TEST_SUB',
+      defaultValue: -1,
+    ),
+    this.restoreMode,
+    this.testMode = true,
+    this.authorized = false,
     this.dispatcher = const SimulationDispatcher(),
     this.trigger = SosTrigger.manual,
   }) : _snapshot = SafetySettings(contacts: contacts).recipients,
@@ -81,8 +106,38 @@ class SosCoordinator extends ChangeNotifier {
   final Future<SafetySettings> Function() readSettings;
   final SafetyLocation _location;
   final SosDispatcher dispatcher;
+  final int expectedSub;
+  final Future<void> Function()? restoreMode;
+  final bool testMode, authorized;
+  late final sms = AndroidSmsDispatcher(
+    readSettings,
+    (state) {
+      if (!_disposed && this.state != SosState.cancelled) _set(state);
+    },
+    expectedSub: expectedSub,
+    locationTest: kDebugMode,
+    refreshFix: _location.refresh,
+    authorizeFix: _location.authorized,
+    restoreMode: restoreMode,
+  );
   final SosTrigger trigger;
   final _elapsed = Stopwatch();
+  final _acquisition = Stopwatch();
+  Future<LocationResult>? _pendingFix;
+  int? countdownMs, locationMs, submissionMs, totalMs;
+
+  Future<LocationResult> _acquire() async {
+    _acquisition.start();
+    try {
+      return await _location.get();
+    } catch (_) {
+      return const LocationResult.missing(LocationIssue.unavailable);
+    } finally {
+      _acquisition.stop();
+      locationMs = _acquisition.elapsedMilliseconds;
+    }
+  }
+
   late final String id;
   late final DateTime created;
   Timer? _timer;
@@ -96,6 +151,18 @@ class SosCoordinator extends ChangeNotifier {
   bool _disposed = false;
 
   void _set(SosState next) {
+    if (next == SosState.submitting) {
+      submissionMs ??= _elapsed.elapsedMilliseconds;
+      sms.outcomes.last.submissionMs = _elapsed.elapsedMilliseconds;
+    }
+    if (next != SosState.countdown &&
+        next != SosState.preparing &&
+        next != SosState.ready &&
+        next != SosState.submitting &&
+        next != SosState.awaiting) {
+      _elapsed.stop();
+      totalMs = _elapsed.elapsedMilliseconds;
+    }
     _state = next;
     notifyListeners();
   }
@@ -114,18 +181,20 @@ class SosCoordinator extends ChangeNotifier {
         return;
       }
       timer.cancel();
-      _elapsed.stop();
+      countdownMs = _elapsed.elapsedMilliseconds;
       _set(SosState.preparing);
       if (_state == SosState.preparing) unawaited(_prepare());
     });
     _set(SosState.countdown);
-    if (active && _snapshot.isNotEmpty) unawaited(_location.get());
+    if (active && _snapshot.isNotEmpty) {
+      _pendingFix = _acquire();
+    }
   }
 
   Future<void> _prepare() async {
     try {
       if (_snapshot.isEmpty) return _set(SosState.noContacts);
-      final result = await _location.get();
+      final result = await _pendingFix!;
       if (!active) return;
       final settings = await readSettings().timeout(const Duration(seconds: 3));
       if (!active) return;
@@ -135,7 +204,20 @@ class SosCoordinator extends ChangeNotifier {
           (c) => _snapshot.any((old) => old.id == c.id && old.phone == c.phone),
         ),
       );
-      fix = _location.refresh(result);
+      fix = await _location
+          .authorized(result)
+          .timeout(
+            const Duration(milliseconds: 650),
+            onTimeout: () =>
+                const LocationResult.missing(LocationIssue.unavailable),
+          );
+      if (!active) return;
+      if (!settings.saveLocation && fix!.source == 'GuardME') {
+        fix = const LocationResult.missing(LocationIssue.unavailable);
+      }
+      if (settings.saveLocation && fix!.position != null) {
+        unawaited(_location.retain(fix!));
+      }
       if (eligible.isEmpty) return _set(SosState.noContacts);
       final alert = SosPayload(
         id: id,
@@ -147,6 +229,18 @@ class SosCoordinator extends ChangeNotifier {
       payload = alert;
       _set(SosState.ready);
       if (_disposed || state != SosState.ready) return;
+      if (!testMode && !settings.testMode) {
+        if (!settings.smsAuthorized || !authorized) {
+          return _set(SosState.disabled);
+        }
+        if (kDebugMode &&
+            (settings.recipients.length != 1 || eligible.length != 1)) {
+          return _set(SosState.singleRequired);
+        }
+        await sms.dispatch(alert);
+        if (!_disposed && state != SosState.cancelled) _set(sms.result);
+        return;
+      }
       final outcome = await dispatcher
           .dispatch(alert)
           .timeout(const Duration(seconds: 3));
@@ -156,11 +250,15 @@ class SosCoordinator extends ChangeNotifier {
         );
       }
     } catch (_) {
-      if (!_disposed && state != SosState.cancelled) _set(SosState.failed);
+      if (!_disposed && state != SosState.cancelled) {
+        _set(sms.submitted ? SosState.unknown : SosState.failed);
+      }
     }
   }
 
   void cancel() {
+    sms.stopped = true;
+    if (sms.submitted) return;
     if (_disposed || (!active && state != SosState.ready)) return;
     _stop();
     _set(SosState.cancelled);
@@ -170,14 +268,21 @@ class SosCoordinator extends ChangeNotifier {
     _timer?.cancel();
     _elapsed.stop();
     _location.cancel();
+    _pendingFix = null;
+    sms.testBody = null;
+    sms.preparedBody = null;
+    sms.preparedFix = null;
     payload = null;
     fix = null;
   }
 
   @override
   void dispose() {
+    sms.closed = true;
+    sms.stopped = true;
     _disposed = true;
     _stop();
+
     _state = SosState.cancelled;
     super.dispose();
   }

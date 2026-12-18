@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -16,10 +17,13 @@ class SosSheet extends StatefulWidget {
     required this.manageContacts,
     required this.readSettings,
     this.location,
+    this.restoreMode,
+    this.authorized = false,
   });
 
   final List<TrustedContact> contacts;
-  final bool testMode;
+  final Future<void> Function()? restoreMode;
+  final bool testMode, authorized;
   final VoidCallback manageContacts;
   final Future<SafetySettings> Function() readSettings;
   final SafetyLocation? location;
@@ -38,7 +42,10 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     sos = SosCoordinator(
+      restoreMode: widget.restoreMode,
       contacts: widget.contacts,
+      testMode: widget.testMode,
+      authorized: widget.authorized,
       readSettings: widget.readSettings,
       location: widget.location,
     )..start();
@@ -111,7 +118,11 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  widget.testMode ? 'TEST MODE · SIMULATION' : 'SOS SIMULATION',
+                  widget.testMode
+                      ? 'TEST MODE · SIMULATION'
+                      : widget.authorized
+                      ? 'REAL SMS · MANUAL SOS'
+                      : 'MANUAL SOS',
                   style: theme.textTheme.labelLarge?.copyWith(
                     color: theme.colorScheme.primary,
                   ),
@@ -135,7 +146,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                if (sos.active) ...[
+                if (sos.active || sos.state == SosState.ready) ...[
                   const SizedBox(height: 16),
                   FilledButton.tonal(
                     onPressed: _close,
@@ -145,6 +156,10 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                   Text(
                     widget.contacts.isEmpty
                         ? 'No emergency contacts selected.'
+                        : kDebugMode && widget.authorized && !widget.testMode
+                        ? profileD3 && !widget.testMode
+                              ? 'D3 simulated timeout. Checking encrypted saved fix.'
+                              : 'Checking location and Profile D recipient.'
                         : 'Checking location and emergency contacts…',
                   ),
                 ] else ...[
@@ -152,14 +167,59 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                     liveRegion: true,
                     child: Text(switch (sos.state) {
                       SosState.cancelled => 'SOS cancelled. No SMS sent.',
-                      SosState.failed =>
-                        'Could not prepare the simulation. Close SOS and try again. No SMS sent.',
+                      SosState.failed => 'SMS blocked or failed.',
+                      SosState.singleRequired =>
+                        'Profile D requires exactly one selected contact. No SMS sent.',
+                      SosState.disabled =>
+                        'Automatic Emergency SMS is disabled.',
+                      SosState.submitting => 'Submitting SMS…',
+                      SosState.awaiting =>
+                        'Waiting for transmission or delivery confirmation…',
+                      SosState.sent =>
+                        'SMS sent. Delivery not confirmed for all contacts.',
+                      SosState.delivered =>
+                        'Delivery confirmed for all contacts.',
+                      SosState.deliveryFailed =>
+                        'SMS sent. Delivery failed for ${sos.sms.outcomes.where((r) => r.deliveryFailed).length} of ${sos.sms.outcomes.length} contacts.',
+                      SosState.partial =>
+                        'Partial transmission. Check each contact.',
+                      SosState.unknown =>
+                        'Unknown transmission result. No automatic retry.',
                       SosState.noContacts =>
                         'No eligible emergency contacts. No SMS sent.',
                       SosState.simulated => 'Test completed. No SMS sent.',
-                      _ => 'Checking simulated alert…',
+                      _ => 'Checking alert…',
                     }, style: theme.textTheme.titleMedium),
                   ),
+                  if (sos.sms.outcomes.isNotEmpty) ...[
+                    Text(
+                      'SMS sent to ${sos.sms.outcomes.where((r) => r.sent).length} of ${alert?.recipients.length} contacts. Delivery confirmed for ${sos.sms.outcomes.where((r) => r.delivered).length}.',
+                    ),
+                    for (final row in sos.sms.outcomes)
+                      ListTile(
+                        title: Text(row.contact.name),
+                        subtitle: Text(row.detail),
+                      ),
+                    if (sos.sms.outcomes.any((row) => row.reference != null))
+                      ExpansionTile(
+                        title: const Text('SMS diagnostics'),
+                        children: [
+                          Text(
+                            'Countdown ${sos.countdownMs} ms · Location lookup ${sos.locationMs} ms\n'
+                            'Activation to submission ${sos.submissionMs} ms\n'
+                            'Workflow total ${sos.totalMs == null ? "pending" : "${sos.totalMs} ms"}',
+                          ),
+                          for (final (i, row) in sos.sms.outcomes.indexed)
+                            Text(
+                              'Recipient ${i + 1} · Submission ${row.submissionMs ?? "unavailable"} ms\n${row.reference == null ? row.detail : row.diagnostics}',
+                            ),
+                        ],
+                      ),
+                    if (sos.sms.submitted)
+                      const Text(
+                        'Submitted messages cannot be recalled. Closing stops further submissions and status updates.',
+                      ),
+                  ],
                   if (sos.state == SosState.noContacts)
                     TextButton(
                       onPressed: () {
@@ -168,10 +228,14 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                       },
                       child: const Text('Manage trusted contacts'),
                     ),
-                  if (sos.state == SosState.simulated && alert != null) ...[
+                  if (sos.state != SosState.noContacts && alert != null) ...[
                     const SizedBox(height: 12),
                     Text('Eligible contacts: ${alert.recipients.length}'),
-                    Text(alert.location.detail),
+                    if (profileD3 && !widget.testMode)
+                      Text(
+                        'D3 simulated timeout. Source: ${(sos.sms.preparedFix ?? alert.location).source}',
+                      ),
+                    Text((sos.sms.preparedFix ?? alert.location).detail),
                     if (issue == LocationIssue.permission ||
                         issue == LocationIssue.blocked ||
                         issue == LocationIssue.disabled)
@@ -186,8 +250,25 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                       ),
                     if (_notice != null) Text(_notice!),
                     ExpansionTile(
-                      title: const Text('Preview simulated message'),
-                      children: [Text(alert.message)],
+                      title: Text(
+                        sos.state == SosState.simulated
+                            ? 'Preview simulated message'
+                            : kDebugMode
+                            ? profileD3
+                                  ? 'Profile D3 message'
+                                  : 'Profile D message'
+                            : 'Emergency message',
+                      ),
+                      children: [
+                        Text(
+                          sos.state == SosState.simulated
+                              ? alert.message
+                              : kDebugMode
+                              ? sos.sms.testBody ??
+                                    'No Profile D message prepared.'
+                              : sos.sms.preparedBody ?? alert.message,
+                        ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: 8),

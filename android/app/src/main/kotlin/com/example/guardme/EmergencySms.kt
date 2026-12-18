@@ -1,0 +1,186 @@
+package com.example.guardme
+
+import android.Manifest
+import android.content.*
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.telephony.*
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel.Result
+
+private const val GAP_MS = 30_000L
+
+// Gate events, not recipients. Same-event replay is checked separately.
+internal fun smsWaitMs(previous: String?, event: String?, ageMs: Long): Long =
+    if (previous == null || previous == event) 0L
+    else GAP_MS - ageMs.coerceIn(0L, GAP_MS)
+
+private val consumed = mutableSetOf<String>()
+
+@Suppress("DEPRECATION")
+class EmergencySms(private val activity: MainActivity) {
+    private val permission = Manifest.permission.SEND_SMS
+    private val prefs = activity.getSharedPreferences("sms_setup", Context.MODE_PRIVATE)
+    private var pending: Result? = null
+    private val debug get() = activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    private fun permissionState() = when {
+        activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED -> "granted"
+        !prefs.getBoolean("asked", false) -> "unrequested"
+        activity.shouldShowRequestPermissionRationale(permission) -> "denied"
+        else -> "restricted"
+    }
+
+    private fun service(): String {
+        val feature = if (Build.VERSION.SDK_INT >= 33) PackageManager.FEATURE_TELEPHONY_MESSAGING
+            else PackageManager.FEATURE_TELEPHONY
+        if (!activity.packageManager.hasSystemFeature(feature) ||
+            activity.getSystemService(TelephonyManager::class.java)?.isSmsCapable != true) return "unsupported"
+        if (Settings.Global.getInt(activity.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0) return "radio"
+        val sub = SubscriptionManager.getDefaultSmsSubscriptionId()
+        if (sub < 0 || sub == Int.MAX_VALUE) return "subscription"
+        val tel = activity.getSystemService(TelephonyManager::class.java)!!.createForSubscriptionId(sub)
+        if (tel.simState != TelephonyManager.SIM_STATE_READY) return "sim"
+        return "ready"
+    }
+
+    private fun bootCount() = Settings.Global.getInt(
+        activity.contentResolver, Settings.Global.BOOT_COUNT, -1)
+
+    private fun waitMs(event: String?): Long {
+        val previous = prefs.getString("lastSmsEvent", null)
+        val boot = bootCount()
+        val elapsed = SystemClock.elapsedRealtime()
+        val last = prefs.getLong("lastSmsElapsed", 0)
+        // Reboot loses the monotonic origin. Limit any residual wait to the
+        // first 30 seconds of uptime, even if the wall clock moved backwards.
+        val age = if (boot >= 0 && boot == prefs.getInt("lastSmsBoot", -1) && elapsed >= last)
+            elapsed - last
+        else maxOf(elapsed, System.currentTimeMillis() - prefs.getLong("lastSmsWall", 0))
+        return smsWaitMs(previous, event, age)
+    }
+
+    private fun status(event: String? = null) = mapOf("waitMs" to waitMs(event), "permission" to permissionState(), "service" to service(),
+        "sub" to SubscriptionManager.getDefaultSmsSubscriptionId())
+
+    fun permissionResult(code: Int): Boolean {
+        if (code != 4812) return false
+        val result = pending
+        pending = null
+        result?.success(runCatching { status() }.getOrNull())
+        return true
+    }
+
+    private fun managerFor(sub: Int) = if (Build.VERSION.SDK_INT >= 31)
+        activity.getSystemService(SmsManager::class.java)?.createForSubscriptionId(sub)
+    else SmsManager.getSmsManagerForSubscriptionId(sub)
+
+    fun handle(call: MethodCall, result: Result) {
+        try {
+            when (call.method) {
+                "check" -> result.success(status(call.argument<String>("event")))
+                "testMode" -> {
+                    // Only an explicit switch-off can arm a new controlled attempt.
+                    val arm = call.argument<Boolean>("enabled") == false
+                    result.success(debug && (!arm || activity.foreground) &&
+                        prefs.edit().putBoolean("profileDArmed", arm).commit())
+                }
+                "request" -> {
+                    if (permissionState() == "granted" || service() == "unsupported" ||
+                        pending != null || !activity.foreground) return result.success(status())
+                    pending = result
+                    prefs.edit().putBoolean("asked", true).apply()
+                    activity.requestPermissions(arrayOf(permission), 4812)
+                }
+                "probe" -> {
+                    if (!debug || service() != "ready") return result.success(null)
+                    val manager = managerFor(SubscriptionManager.getDefaultSmsSubscriptionId())
+                        ?: return result.success(null)
+                    result.success(probeSms(activity, manager, call.argument<List<String>>("samples") ?: emptyList()))
+                }
+                "submit" -> result.success(submit(call))
+                "results" -> {
+                    val key = call.argument<String>("key")
+                    result.success(attempts[key]?.parts?.mapIndexed { index, part -> part.snapshot(index) })
+                }
+                else -> result.notImplemented()
+            }
+        } catch (_: Exception) {
+            if (call.method == "request") pending = null
+            result.error("unavailable", "Unable to confirm SMS status", null)
+        }
+    }
+
+    private fun submit(call: MethodCall): Map<String, Any> {
+        fun blocked(reason: String) = mapOf("error" to reason)
+        if (!activity.foreground || !activity.hasWindowFocus() ||
+            call.argument<Boolean>("authorized") != true || call.argument<Boolean>("testMode") != false)
+            return blocked("blocked")
+        val event = call.argument<String>("event") ?: return blocked("invalid")
+        val recipient = call.argument<String>("recipient") ?: return blocked("invalid")
+        val phone = call.argument<String>("phone") ?: return blocked("invalid")
+        val body = call.argument<String>("body") ?: return blocked("invalid")
+        if (!event.matches(Regex("[A-Za-z0-9_-]{22}==")) || recipient.isBlank() ||
+            !phone.matches(Regex("\\+[1-9][0-9]{5,14}")) ||
+            !(if (debug) validProfileD(body)
+                else validProductionSms(body)))
+            return blocked("invalid")
+        if (permissionState() != "granted") return blocked(permissionState())
+        val state = service()
+        if (state != "ready") return blocked(state)
+        val sub = SubscriptionManager.getDefaultSmsSubscriptionId()
+        if (sub < 0 || sub == Int.MAX_VALUE || sub != call.argument<Int>("sub")) return blocked("subscription")
+        val manager = managerFor(sub) ?: return blocked("unsupported")
+        val parts = splitSms(manager, body)
+        if (debug && (parts.size != 1 || encodingOf(body) != "7-bit")) return blocked("encoding")
+        val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$event:$phone".toByteArray()).contentToString()
+        if (!consumed.add("$event:$recipient") || !consumed.add(fingerprint)) return blocked("duplicate")
+        val attempt = SmsAttempt(event, recipient, sub, parts.size, encodingOf(body), unitsOf(body))
+        attempts[attempt.key] = attempt
+        Handler(Looper.getMainLooper()).postDelayed({ attempt.clear() }, 120000)
+        try {
+            val sent = attempt.callbacks(activity, "sent")
+            val delivery = attempt.callbacks(activity, "delivery")
+            if (SubscriptionManager.getDefaultSmsSubscriptionId() != sub) {
+                attempt.clear()
+                return blocked("subscription")
+            }
+            val remaining = waitMs(event)
+            if (remaining > 0) {
+                attempt.clear()
+                return mapOf("error" to "cooldown", "waitMs" to remaining)
+            }
+            if (debug && !prefs.getBoolean("profileDArmed", false)) {
+                attempt.clear()
+                return blocked("unarmed")
+            }
+            // Native calls are serialized on the main looper. Persist before the
+            // irreversible call, including when its eventual outcome is unknown.
+            if (prefs.getString("lastSmsEvent", null) != event) {
+                val change = prefs.edit()
+                    .putString("lastSmsEvent", event)
+                    .putInt("lastSmsBoot", bootCount())
+                    .putLong("lastSmsElapsed", SystemClock.elapsedRealtime())
+                    .putLong("lastSmsWall", System.currentTimeMillis())
+                if (debug) change.putBoolean("profileDArmed", false)
+                if (!change.commit()) {
+                    attempt.clear()
+                    return blocked("blocked")
+                }
+            }
+            routeSms(parts.size, sent, delivery,
+                { manager.sendTextMessage(phone, null, body, sent[0], delivery[0]) },
+                { manager.sendMultipartTextMessage(phone, null, parts, sent, delivery) })
+        } catch (_: SecurityException) {
+            attempt.clear()
+            return blocked("restricted")
+        }
+        return attempt.metadata()
+    }
+}

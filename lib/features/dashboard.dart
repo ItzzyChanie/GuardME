@@ -1,10 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../ui.dart';
+import '../services/safety_location.dart' show profileD3;
 
 class Dashboard extends StatelessWidget {
   const Dashboard({
     super.key,
     required this.activate,
+    required this.authorized,
     required this.testMode,
     required this.setMode,
     required this.contacts,
@@ -13,7 +16,7 @@ class Dashboard extends StatelessWidget {
     required this.alternate,
   });
   final VoidCallback activate, contacts, tips;
-  final bool testMode, alternate;
+  final bool authorized, testMode, alternate;
   final ValueChanged<bool>? setMode;
   final int count;
 
@@ -96,7 +99,15 @@ class Dashboard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Text(
-            'SOS simulation · Uses location if allowed. No SMS sent.',
+            testMode
+                ? 'SOS simulation · Uses location if allowed. No SMS sent.'
+                : authorized
+                ? kDebugMode
+                      ? profileD3
+                            ? 'SOS sends real Profile D3 test SMS. 3-second countdown. Simulated timeout, real saved coordinates only.'
+                            : 'SOS sends real Profile D test SMS after 3 seconds. Includes coordinates if available.'
+                      : 'SOS sends real SMS after 3 seconds with location if available.'
+                : 'Automatic Emergency SMS is disabled.',
             style: labelStyle,
             textAlign: TextAlign.center,
           ),
@@ -256,7 +267,13 @@ class Dashboard extends StatelessWidget {
           value: testMode,
           onChanged: setMode,
           title: const Text('Test mode'),
-          subtitle: const Text('Simulate contact calls. SOS always simulates.'),
+          subtitle: const Text(
+            kDebugMode
+                ? profileD3
+                      ? 'D3 only. Off allows one real saved-location test after a simulated timeout.'
+                      : 'Off enables one Profile D attempt. Test mode returns after submission. Live alerts are at least 30 seconds apart.'
+                : 'Simulate SOS and contact calls. Live alerts are at least 30 seconds apart.',
+          ),
           secondary: const Icon(Icons.science_outlined),
         ),
       ],

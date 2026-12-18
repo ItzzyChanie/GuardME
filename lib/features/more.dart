@@ -1,3 +1,8 @@
+import '../services/automatic_location.dart';
+import 'location_settings.dart';
+import '../services/safety_location.dart';
+import '../services/safety_services.dart';
+import 'sms_setting.dart';
 import 'package:flutter/material.dart';
 import '../ui.dart';
 import 'account_preview.dart';
@@ -5,10 +10,18 @@ import 'account_preview.dart';
 class MorePage extends StatelessWidget {
   const MorePage({
     super.key,
+    required this.settings,
+    required this.locationStore,
+    required this.automatic,
+    required this.save,
     required this.select,
     required this.alternate,
     required this.changeHome,
   });
+  final SafetySettings Function() settings;
+  final LastKnownLocationStore locationStore;
+  final AutomaticLocation automatic;
+  final Future<void> Function(SafetySettings) save;
   final ValueChanged<int> select;
   final bool alternate;
   final VoidCallback changeHome;
@@ -93,7 +106,16 @@ class MorePage extends StatelessWidget {
         entry(
           Icons.lock_outline,
           'Settings',
-          () => openPage(context, SettingsPreview(select: select)),
+          () => openPage(
+            context,
+            SettingsPreview(
+              select: select,
+              settings: settings,
+              save: save,
+              locationStore: locationStore,
+              automatic: automatic,
+            ),
+          ),
         ),
         const Divider(height: 24),
         entry(
@@ -141,7 +163,18 @@ class MorePage extends StatelessWidget {
 }
 
 class SettingsPreview extends StatelessWidget {
-  const SettingsPreview({super.key, required this.select});
+  const SettingsPreview({
+    super.key,
+    required this.settings,
+    required this.locationStore,
+    required this.automatic,
+    required this.save,
+    required this.select,
+  });
+  final SafetySettings Function() settings;
+  final LastKnownLocationStore locationStore;
+  final AutomaticLocation automatic;
+  final Future<void> Function(SafetySettings) save;
   final ValueChanged<int> select;
   @override
   Widget build(BuildContext context) {
@@ -155,21 +188,16 @@ class SettingsPreview extends StatelessWidget {
         ],
       ),
     );
-    Widget line(
-      IconData icon,
-      String name,
-      String detail,
-      Color color, {
-      bool active = false,
-    }) => ListTile(
-      contentPadding: EdgeInsets.zero,
-      minVerticalPadding: 18,
-      leading: tileIcon(icon, color: color),
-      title: Text(name, style: labelStyle),
-      subtitle: Text(detail, style: bodyStyle),
-      trailing: Switch(value: active, onChanged: null),
-      onTap: () => preview(context, name),
-    );
+    Widget line(IconData icon, String name, String detail, Color color) =>
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          minVerticalPadding: 18,
+          leading: tileIcon(icon, color: color),
+          title: Text(name, style: labelStyle),
+          subtitle: Text('Unavailable · $detail', style: bodyStyle),
+          trailing: const Switch(value: false, onChanged: null),
+          onTap: () => preview(context, name),
+        );
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings', style: titleStyle),
@@ -194,7 +222,15 @@ class SettingsPreview extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
           children: [
-            Center(child: badge('Settings preview')),
+            group('LOCATION PRIVACY', Icons.location_on_outlined),
+            panel([
+              LocationSettingsPanel(
+                settings: settings,
+                save: save,
+                store: locationStore,
+                automatic: automatic,
+              ),
+            ]),
             group('SAFETY FEATURES', Icons.security),
             panel([
               line(
@@ -261,7 +297,7 @@ class SettingsPreview extends StatelessWidget {
                   const ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text('SOS Countdown Timer', style: labelStyle),
-                    subtitle: Text('Delay before options open'),
+                    subtitle: Text('Delay before SMS preparation completes'),
                     trailing: Text('3s'),
                   ),
                 ],
@@ -271,13 +307,7 @@ class SettingsPreview extends StatelessWidget {
             ], padding: 20),
             group('NOTIFICATIONS & ALERTS', Icons.notifications_active),
             panel([
-              line(
-                Icons.location_on_outlined,
-                'Emergency SMS',
-                'Prepare a draft with coordinates',
-                blue,
-                active: true,
-              ),
+              SmsSetting(settings: settings, save: save),
               line(
                 Icons.campaign_outlined,
                 'Audio Siren',

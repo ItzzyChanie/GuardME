@@ -1,3 +1,4 @@
+import 'package:guardme/services/link_free_sms.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -99,14 +100,11 @@ void main() {
       final payload = capture.calls.single;
       expect(payload.id, id);
       expect(payload.recipients, [first, second]);
+      expect(payload.message, endsWith(smsTimestamp(sos.created)));
+      expect(payload.message, contains('Approx.'));
       expect(
         payload.message,
-        contains('Manual ${sos.created.toUtc().toIso8601String()}'),
-      );
-      expect(payload.message, contains('approximate'));
-      expect(
-        payload.message,
-        contains('https://maps.google.com/?q=0.00000,0.00000'),
+        contains('GPS: Latitude: 0.000000, Longitude: 0.000000'),
       );
       expect(sos.state, SosState.simulated);
     },
@@ -122,8 +120,8 @@ void main() {
     await tester.pump(countdown);
     expect(sos.state, SosState.preparing);
     await tester.pump(countdown);
-    expect(capture.calls.single.message, contains('Cached fix (120s old)'));
-    expect(capture.calls.single.message, contains('±80 m'));
+    expect(capture.calls.single.message, contains('Last known: 120s ago.'));
+    expect(capture.calls.single.message, contains('Accuracy: 80m.'));
     expect(provider.controller.hasListener, isFalse);
   });
 

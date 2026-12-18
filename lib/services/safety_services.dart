@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
+
+import 'link_free_sms.dart';
 
 class TrustedContact {
   TrustedContact({
@@ -66,8 +69,33 @@ class DuplicatePhone implements Exception {
 }
 
 class SafetySettings {
-  const SafetySettings({this.contacts = const [], this.testMode = true});
+  const SafetySettings({
+    this.contacts = const [],
+    this.testMode = true,
+    this.smsAuthorized = false,
+    this.saveLocation = false,
+    this.autoRefresh = false,
+    this.retentionMinutes = 30,
+  });
 
+  final bool smsAuthorized, saveLocation, autoRefresh;
+  final int retentionMinutes;
+  SafetySettings configure({
+    bool? testMode,
+    bool? smsAuthorized,
+    bool? saveLocation,
+    bool? autoRefresh,
+    int? retentionMinutes,
+  }) => SafetySettings(
+    contacts: contacts,
+    testMode: testMode ?? this.testMode,
+    smsAuthorized: smsAuthorized ?? this.smsAuthorized,
+    saveLocation: saveLocation ?? this.saveLocation,
+    autoRefresh:
+        (saveLocation ?? this.saveLocation) &&
+        (autoRefresh ?? this.autoRefresh),
+    retentionMinutes: retentionMinutes ?? this.retentionMinutes,
+  );
   final List<TrustedContact> contacts;
   final bool testMode;
 
@@ -97,12 +125,20 @@ class SafetySettings {
     return SafetySettings(
       contacts: List.unmodifiable(updated),
       testMode: testMode,
+      smsAuthorized: smsAuthorized,
+      saveLocation: saveLocation,
+      autoRefresh: autoRefresh,
+      retentionMinutes: retentionMinutes,
     );
   }
 
   SafetySettings remove(String id) => SafetySettings(
     contacts: List.unmodifiable(contacts.where((c) => c.id != id)),
     testMode: testMode,
+    smsAuthorized: smsAuthorized,
+    saveLocation: saveLocation,
+    autoRefresh: autoRefresh,
+    retentionMinutes: retentionMinutes,
   );
 }
 
@@ -112,6 +148,9 @@ class SafetyStorage {
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(resetOnError: false),
   );
+  static const _consent = kDebugMode
+      ? 'testSmsConsentV1'
+      : 'directSmsConsentV1';
   static const _key = 'safety_settings_v1';
 
   Future<SafetySettings> read() async {
@@ -128,6 +167,12 @@ class SafetyStorage {
     }
     final settings = SafetySettings(
       contacts: List.unmodifiable(contacts),
+      saveLocation: json['saveLocation'] == true,
+      autoRefresh: json['saveLocation'] == true && json['autoRefresh'] == true,
+      retentionMinutes: const [5, 10, 15, 30].contains(json['retentionMinutes'])
+          ? json['retentionMinutes'] as int
+          : 30,
+      smsAuthorized: json[_consent] == true,
       testMode: json['testMode'] as bool,
     );
     // Only migrate after the entire original payload has decoded successfully.
@@ -135,16 +180,35 @@ class SafetyStorage {
     return settings;
   }
 
-  Future<void> write(SafetySettings settings) => _storage.write(
-    key: _key,
-    value: jsonEncode({
-      'contacts': settings.contacts.map((contact) => contact.toJson()).toList(),
-      'testMode': settings.testMode,
-    }),
-  );
+  static const locationKey = 'last_known_location_v1';
+  Future<String?> readFix() => _storage.read(key: locationKey);
+  Future<void> writeFix(String value) =>
+      _storage.write(key: locationKey, value: value);
+  Future<void> deleteFix() => _storage.delete(key: locationKey);
+
+  Future<void> write(SafetySettings settings) async {
+    if (!settings.saveLocation && await readFix() != null) {
+      await deleteFix();
+    }
+    final previous = await _storage.read(key: _key);
+    await _storage.write(
+      key: _key,
+      value: jsonEncode({
+        if (previous != null) ...(jsonDecode(previous) as Map<String, dynamic>),
+        'contacts': settings.contacts
+            .map((contact) => contact.toJson())
+            .toList(),
+        'saveLocation': settings.saveLocation,
+        'autoRefresh': settings.saveLocation && settings.autoRefresh,
+        'retentionMinutes': settings.retentionMinutes,
+        _consent: settings.smsAuthorized,
+        'testMode': settings.testMode,
+      }),
+    );
+  }
 }
 
-enum Handoff { simulated, opened, unavailable }
+enum Handoff { simulated, completed, opened, unavailable }
 
 class SafetyCommunication {
   const SafetyCommunication({required this.testMode});
@@ -177,19 +241,10 @@ String emergencyMessage(
   SosTrigger trigger = SosTrigger.manual,
   Duration? cachedAge,
   bool approximate = false,
-}) {
-  final stamp = time.toUtc().toIso8601String();
-  final source = switch (trigger) {
-    SosTrigger.manual => 'Manual',
-  };
-  final prefix =
-      '[GuardME SOS] $source $stamp. I need help. Please contact me now.';
-  if (position == null) return '$prefix Location unavailable.';
-  final kind = cachedAge == null
-      ? 'Fix'
-      : 'Cached fix (${cachedAge.inSeconds}s old)';
-  final coords =
-      '${position.latitude.toStringAsFixed(5)},${position.longitude.toStringAsFixed(5)}';
-  return '$prefix $kind${approximate ? " (approximate)" : ""} '
-      '±${position.accuracy.ceil()} m: https://maps.google.com/?q=$coords';
-}
+}) => linkFreeMessage(
+  time,
+  position,
+  test: false,
+  cachedAge: cachedAge,
+  approximate: approximate,
+);

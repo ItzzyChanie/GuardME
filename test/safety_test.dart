@@ -1,3 +1,4 @@
+import 'package:guardme/services/link_free_sms.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,7 +101,7 @@ void main() {
   });
 
   test(
-    'prepare a timestamped draft with a map link and estimated accuracy',
+    'prepare a timestamped draft with labeled coordinates and estimated accuracy',
     () {
       final time = DateTime.utc(2026, 12, 17, 12);
       final position = Position(
@@ -116,9 +117,12 @@ void main() {
         speedAccuracy: 0,
       );
       final draft = emergencyMessage(time, position);
-      expect(draft, contains('2026-12-17T12:00:00.000Z'));
-      expect(draft, contains('±75 m'));
-      expect(draft, contains('https://maps.google.com/?q=14.58000,121.01000'));
+      expect(draft, contains(smsTimestamp(time)));
+      expect(draft, contains('75m'));
+      expect(
+        draft,
+        contains('GPS: Latitude: 14.580000, Longitude: 121.010000'),
+      );
     },
   );
 
