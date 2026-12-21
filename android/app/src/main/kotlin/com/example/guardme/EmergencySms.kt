@@ -22,8 +22,28 @@ internal fun smsWaitMs(previous: String?, event: String?, ageMs: Long): Long =
 
 private val consumed = mutableSetOf<String>()
 
+internal fun Context.remainingGap(event: String? = null): Long {
+    val prefs = getSharedPreferences("sms_setup", Context.MODE_PRIVATE)
+    val previous = prefs.getString("lastSmsEvent", null)
+    val boot = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
+    val elapsed = SystemClock.elapsedRealtime()
+    val last = prefs.getLong("lastSmsElapsed", 0)
+    val age = if (boot >= 0 && boot == prefs.getInt("lastSmsBoot", -1) && elapsed >= last)
+        elapsed - last
+    else maxOf(elapsed, System.currentTimeMillis() - prefs.getLong("lastSmsWall", 0))
+    return smsWaitMs(previous, event, age)
+}
+
+internal fun Context.sosBlocked(freshUnlockedTap: Boolean = false): Boolean {
+    val tile = Tap.active || Tap.request.busy(SystemClock.elapsedRealtime(), freshUnlockedTap)
+    val reason = sosGate.rejection(tile, ShakeAlert.pending, remainingGap()) ?: return false
+    Tap.record("blocked $reason")
+    android.widget.Toast.makeText(this, reason, android.widget.Toast.LENGTH_SHORT).show()
+    return true
+}
+
 @Suppress("DEPRECATION")
-class EmergencySms(private val activity: MainActivity) {
+class EmergencySms(private val activity: SosHost) {
     private val permission = Manifest.permission.SEND_SMS
     private val prefs = activity.getSharedPreferences("sms_setup", Context.MODE_PRIVATE)
     private var pending: Result? = null
@@ -52,18 +72,7 @@ class EmergencySms(private val activity: MainActivity) {
     private fun bootCount() = Settings.Global.getInt(
         activity.contentResolver, Settings.Global.BOOT_COUNT, -1)
 
-    private fun waitMs(event: String?): Long {
-        val previous = prefs.getString("lastSmsEvent", null)
-        val boot = bootCount()
-        val elapsed = SystemClock.elapsedRealtime()
-        val last = prefs.getLong("lastSmsElapsed", 0)
-        // Reboot loses the monotonic origin. Limit any residual wait to the
-        // first 30 seconds of uptime, even if the wall clock moved backwards.
-        val age = if (boot >= 0 && boot == prefs.getInt("lastSmsBoot", -1) && elapsed >= last)
-            elapsed - last
-        else maxOf(elapsed, System.currentTimeMillis() - prefs.getLong("lastSmsWall", 0))
-        return smsWaitMs(previous, event, age)
-    }
+    private fun waitMs(event: String?) = activity.remainingGap(event)
 
     private fun status(event: String? = null) = mapOf("waitMs" to waitMs(event), "permission" to permissionState(), "service" to service(),
         "sub" to SubscriptionManager.getDefaultSmsSubscriptionId())
@@ -122,6 +131,15 @@ class EmergencySms(private val activity: MainActivity) {
             call.argument<Boolean>("authorized") != true || call.argument<Boolean>("testMode") != false)
             return blocked("blocked")
         val event = call.argument<String>("event") ?: return blocked("invalid")
+        val tile = call.argument<Boolean>("quickSettings") == true
+        if (tile != (activity is TileConfirmation) ||
+            (activity is TileConfirmation && (debug || !activity.canSubmit(event))))
+            return blocked("cancelled")
+        val shake = call.argument<Boolean>("shake") == true
+        if (!tile && !shake && !debug && !sosGate.permits(activity, event, SystemClock.elapsedRealtime()))
+            return blocked("cancelled")
+        if (shake && (debug || !ShakeAlert.canSubmit(event)))
+            return blocked("cancelled")
         val recipient = call.argument<String>("recipient") ?: return blocked("invalid")
         val phone = call.argument<String>("phone") ?: return blocked("invalid")
         val body = call.argument<String>("body") ?: return blocked("invalid")
@@ -137,7 +155,7 @@ class EmergencySms(private val activity: MainActivity) {
         if (sub < 0 || sub == Int.MAX_VALUE || sub != call.argument<Int>("sub")) return blocked("subscription")
         val manager = managerFor(sub) ?: return blocked("unsupported")
         val parts = splitSms(manager, body)
-        if (debug && (parts.size != 1 || encodingOf(body) != "7-bit")) return blocked("encoding")
+        if (parts.size != 1 || encodingOf(body) != "7-bit") return blocked("encoding")
         val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
             .digest("$event:$phone".toByteArray()).contentToString()
         if (!consumed.add("$event:$recipient") || !consumed.add(fingerprint)) return blocked("duplicate")
@@ -174,6 +192,7 @@ class EmergencySms(private val activity: MainActivity) {
                     return blocked("blocked")
                 }
             }
+            if (!tile) ShakeAlert.submitted() else Tap.record("native SMS handoff")
             routeSms(parts.size, sent, delivery,
                 { manager.sendTextMessage(phone, null, body, sent[0], delivery[0]) },
                 { manager.sendMultipartTextMessage(phone, null, parts, sent, delivery) })

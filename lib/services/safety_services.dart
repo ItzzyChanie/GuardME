@@ -233,7 +233,7 @@ class SafetyCommunication {
   }
 }
 
-enum SosTrigger { manual }
+enum SosTrigger { manual, shake, voice, impact, quickSettings }
 
 String emergencyMessage(
   DateTime time,

@@ -95,7 +95,7 @@ const smsChannel = MethodChannel('guardme/emergency_sms');
 const smsReasons = {
   'd3':
       'D3 requires the same eligible saved fix and recipient as the offline rehearsal. No SMS submitted.',
-  'encoding': 'Profile D requires one 7-bit SMS segment. Nothing submitted.',
+  'encoding': 'One GSM-7 SMS segment is required. Nothing submitted.',
   'unrequested': 'SMS permission required.',
   'denied': 'SMS permission denied.',
   'restricted':
@@ -293,16 +293,24 @@ class AndroidSmsDispatcher implements SosDispatcher {
   bool stopped = false, started = false, submitted = false, closed = false;
   @override
   Future<Handoff> dispatch(SosPayload payload) async {
+    if (!supportsLiveTrigger(payload.trigger)) return Handoff.unavailable;
     if (started || stopped) return Handoff.unavailable;
     started = true;
     final rehearsal = D3Preview.pending;
     if (profileD3) D3Preview.pending = null;
     final numbers = <String>{};
     int? subscription;
+    int? cooldownSeconds;
     for (final contact in payload.recipients) {
       final row = SmsOutcome(contact);
       outcomes.add(row);
       try {
+        // A cooldown blocks this entire event even if it expires mid-loop.
+        if (cooldownSeconds != null) {
+          row.issue = 'cooldown';
+          row.waitSeconds = cooldownSeconds;
+          continue;
+        }
         if (stopped) {
           row.issue = 'cancelled';
           continue;
@@ -320,7 +328,7 @@ class AndroidSmsDispatcher implements SosDispatcher {
         final wait = status['waitMs'] as int? ?? 0;
         if (wait > 0) {
           row.issue = 'cooldown';
-          row.waitSeconds = (wait / 1000).ceil();
+          row.waitSeconds = cooldownSeconds = (wait / 1000).ceil();
           continue;
         }
         if (status['permission'] != 'granted') {
@@ -426,6 +434,8 @@ class AndroidSmsDispatcher implements SosDispatcher {
         final result = await smsChannel
             .invokeMapMethod<String, dynamic>('submit', {
               'event': payload.id,
+              'shake': payload.trigger == SosTrigger.shake,
+              'quickSettings': payload.trigger == SosTrigger.quickSettings,
               'recipient': contact.id,
               'phone': phone,
               'authorized': latest.smsAuthorized,
@@ -437,7 +447,8 @@ class AndroidSmsDispatcher implements SosDispatcher {
         if (result?['error'] != null) {
           row.issue = result!['error'] as String;
           if (row.issue == 'cooldown') {
-            row.waitSeconds = ((result['waitMs'] as int) / 1000).ceil();
+            row.waitSeconds = cooldownSeconds =
+                ((result['waitMs'] as int) / 1000).ceil();
           }
           continue;
         }

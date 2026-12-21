@@ -1,3 +1,5 @@
+import 'guardian.dart';
+import 'sos/sos_sheet.dart';
 import '../services/automatic_location.dart';
 import 'location_settings.dart';
 import '../services/safety_location.dart';
@@ -128,7 +130,7 @@ class MorePage extends StatelessWidget {
         const SizedBox(height: 16),
         const Center(
           child: Text(
-            'GuardME v0.1.0\n© 2026 GuardME Safety Companion App',
+            'GuardME v0.4.0\n© 2026 GuardME Safety Companion App',
             style: bodyStyle,
             textAlign: TextAlign.center,
           ),
@@ -162,6 +164,96 @@ class MorePage extends StatelessWidget {
   }
 }
 
+class _TileSettings extends StatefulWidget {
+  const _TileSettings();
+  @override
+  State<_TileSettings> createState() => _TileSettingsState();
+}
+
+class _TileSettingsState extends State<_TileSettings> {
+  bool? allowed;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final value = await tileChannel.invokeMethod<bool>('allowed');
+      if (mounted) setState(() => allowed = value);
+    } on Exception {
+      // Unsupported platform. Leave the switch disabled.
+    }
+  }
+
+  Future<void> change(bool value) async {
+    if (value &&
+        await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('Allow SOS from Lock Screen?'),
+                content: const Text(
+                  'Anyone holding your locked phone could activate GuardME SOS and send an emergency SMS with your location after three seconds. Android may still require unlocking.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Allow'),
+                  ),
+                ],
+              ),
+            ) !=
+            true) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => busy = true);
+    try {
+      if (await tileChannel.invokeMethod<bool>('allow', value) != true) {
+        throw Exception();
+      }
+      if (mounted) setState(() => allowed = value);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not save lock screen preference.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const Text(
+        'Swipe down twice and edit Quick Settings. Drag GuardME SOS into the panel. Tap it to start SOS. You have three seconds to cancel.',
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Allow SOS from Lock Screen'),
+        subtitle: Text(
+          allowed == true
+              ? 'Android may still require unlocking. If the countdown does not appear, turn this off to request unlock first.'
+              : 'Unlock first. After authentication, look for the three-second countdown.',
+        ),
+        value: allowed ?? false,
+        onChanged: busy || allowed == null ? null : change,
+      ),
+    ],
+  );
+}
+
 class SettingsPreview extends StatelessWidget {
   const SettingsPreview({
     super.key,
@@ -188,16 +280,6 @@ class SettingsPreview extends StatelessWidget {
         ],
       ),
     );
-    Widget line(IconData icon, String name, String detail, Color color) =>
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          minVerticalPadding: 18,
-          leading: tileIcon(icon, color: color),
-          title: Text(name, style: labelStyle),
-          subtitle: Text('Unavailable · $detail', style: bodyStyle),
-          trailing: const Switch(value: false, onChanged: null),
-          onTap: () => preview(context, name),
-        );
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings', style: titleStyle),
@@ -233,33 +315,18 @@ class SettingsPreview extends StatelessWidget {
             ]),
             group('SAFETY FEATURES', Icons.security),
             panel([
-              line(
+              settingSwitch(
                 Icons.mic_none,
                 'Voice Detection',
-                'Keywords: Help, Saklolo',
+                'Unavailable',
                 blue,
+                false,
+                null,
               ),
               const Divider(),
-              line(
-                Icons.vibration,
-                'Motion Detection',
-                'Detects shaking or rapid movement',
-                violet,
-              ),
+              const GuardianPanel(settings: true),
               const Divider(),
-              line(
-                Icons.emergency_share,
-                'Hard Fall & Impact',
-                'Sudden drops or collisions',
-                red,
-              ),
-              const Divider(),
-              line(
-                Icons.verified_user,
-                'Background Protection',
-                'Keep monitoring when closed',
-                green,
-              ),
+              const _TileSettings(),
             ]),
             group('CONFIGURATION', Icons.tune),
             panel([
@@ -279,25 +346,14 @@ class SettingsPreview extends StatelessWidget {
               const SizedBox(height: 26),
               const Text('Motion Sensitivity', style: labelStyle),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final label in ['Low', 'Medium', 'High'])
-                    ChoiceChip(
-                      label: Text(label),
-                      showCheckmark: false,
-                      selected: label == 'Medium',
-                      onSelected: (_) => preview(context, 'Motion sensitivity'),
-                    ),
-                ],
-              ),
+              const MotionSensitivity(),
               const SizedBox(height: 24),
               panel(
                 [
                   const ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text('SOS Countdown Timer', style: labelStyle),
-                    subtitle: Text('Delay before SMS preparation completes'),
+                    subtitle: Text('Cancel before sending'),
                     trailing: Text('3s'),
                   ),
                 ],
@@ -308,17 +364,23 @@ class SettingsPreview extends StatelessWidget {
             group('NOTIFICATIONS & ALERTS', Icons.notifications_active),
             panel([
               SmsSetting(settings: settings, save: save),
-              line(
+              const Divider(),
+              settingSwitch(
                 Icons.campaign_outlined,
                 'Audio Siren',
-                'Loud alarm on SOS trigger',
+                'Unavailable',
                 muted,
+                false,
+                null,
               ),
-              line(
+              const Divider(),
+              settingSwitch(
                 Icons.visibility_off_outlined,
                 'Discreet Mode',
-                'Send alerts without visual UI change',
+                'Unavailable',
                 muted,
+                false,
+                null,
               ),
             ]),
             const SizedBox(height: 30),

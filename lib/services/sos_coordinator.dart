@@ -12,6 +12,14 @@ import 'safety_services.dart';
 
 part 'emergency_sms.dart';
 
+const shakeChannel = MethodChannel('guardme/shake');
+const supervised = bool.fromEnvironment('GUARDME_SUPERVISED');
+
+bool supportsLiveTrigger(SosTrigger trigger) =>
+    trigger == SosTrigger.manual ||
+    (kReleaseMode &&
+        (trigger == SosTrigger.shake || trigger == SosTrigger.quickSettings));
+
 enum SosState {
   idle,
   countdown,
@@ -230,6 +238,7 @@ class SosCoordinator extends ChangeNotifier {
       _set(SosState.ready);
       if (_disposed || state != SosState.ready) return;
       if (!testMode && !settings.testMode) {
+        if (!supportsLiveTrigger(trigger)) return _set(SosState.disabled);
         if (!settings.smsAuthorized || !authorized) {
           return _set(SosState.disabled);
         }

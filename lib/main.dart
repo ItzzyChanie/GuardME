@@ -16,6 +16,34 @@ import 'services/safety_services.dart';
 
 void main() => runApp(const MainApp());
 
+// Separate engine with no dashboard, settings, or deep-link routes.
+@pragma('vm:entry-point')
+Future<void> tileMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const storage = SafetyStorage();
+  Widget body;
+  try {
+    final settings = await storage.read().timeout(const Duration(seconds: 5));
+    body = SosSheet(
+      trigger: SosTrigger.quickSettings,
+      contacts: settings.recipients,
+      testMode: settings.testMode,
+      authorized: settings.smsAuthorized,
+      readSettings: storage.read,
+      manageContacts: () {},
+      location: SafetyLocation(store: LastKnownLocationStore(storage: storage)),
+    );
+  } catch (_) {
+    body = const Center(
+      child: Text('SOS unavailable. Unlock and open GuardME.'),
+    );
+    Timer(const Duration(seconds: 3), closeTile);
+  }
+  runApp(
+    MaterialApp(debugShowCheckedModeBanner: false, home: Scaffold(body: body)),
+  );
+}
+
 class MainApp extends StatelessWidget {
   const MainApp({super.key, this.storage = const SafetyStorage()});
 
@@ -100,7 +128,37 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (kReleaseMode) {
+      shakeChannel.setMethodCallHandler((call) async {
+        if (call.method != 'shake') return;
+        final settings = _settings;
+        if (!mounted ||
+            settings == null ||
+            !canArm(settings) ||
+            _sosOpen ||
+            _saving ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
+          await shakeChannel.invokeMethod('finish', true);
+          return;
+        }
+        await _showSos(settings, trigger: SosTrigger.shake);
+      });
+    }
     _load();
+  }
+
+  bool canArm(SafetySettings settings) =>
+      !settings.testMode &&
+      settings.smsAuthorized &&
+      settings.recipients.isNotEmpty;
+
+  Future<void> _syncShake(SafetySettings settings) async {
+    if (!kReleaseMode || !mounted) return;
+    await shakeChannel.invokeMethod('policy', {
+      'armed': canArm(settings),
+      'supervised': supervised,
+    });
   }
 
   @override
@@ -122,6 +180,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (kReleaseMode) shakeChannel.setMethodCallHandler(null);
     automatic.dispose();
     super.dispose();
   }
@@ -130,6 +189,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
     try {
       final settings = await widget.storage.read();
       if (mounted) setState(() => _settings = settings);
+      await _syncShake(settings);
       if (mounted) _syncRefresh();
       unawaited(_cleanup());
     } catch (_) {
@@ -142,8 +202,14 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
     setState(() => _saving = true);
     try {
       await widget.storage.write(settings);
-      if (mounted) setState(() => _settings = settings);
+      final saved = await widget.storage.read();
+      if (mounted) setState(() => _settings = saved);
+      await _syncShake(saved);
       if (mounted) _syncRefresh();
+      if (saved.smsAuthorized != settings.smsAuthorized ||
+          saved.testMode != settings.testMode) {
+        throw StateError('Could not confirm saved safety preferences');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -179,11 +245,26 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   void _select(int tab) => setState(() => _tab = tab);
   void _manageContacts() => _select(2);
 
-  Future<void> _showSos(SafetySettings settings) async {
+  Future<void> _showSos(
+    SafetySettings settings, {
+    SosTrigger trigger = SosTrigger.manual,
+  }) async {
     if (_sosOpen || _saving || settings != _settings) return;
     _sosOpen = true;
     _syncRefresh();
+    var reserved = false;
     try {
+      if (kReleaseMode && trigger == SosTrigger.manual) {
+        reserved =
+            await shakeChannel.invokeMethod<bool>('reserveManual') == true;
+        if (!reserved ||
+            !mounted ||
+            settings != _settings ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
+          return;
+        }
+      }
       await showModalBottomSheet<void>(
         context: context,
         showDragHandle: true,
@@ -192,6 +273,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
         builder: (_) => FractionallySizedBox(
           heightFactor: 0.82,
           child: SosSheet(
+            trigger: trigger,
             location: SafetyLocation(
               store: locationStore,
               provider: profileD3 && !settings.testMode
@@ -208,7 +290,11 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
         ),
       );
     } finally {
+      if (reserved) await shakeChannel.invokeMethod<void>('endManual');
       _sosOpen = false;
+      if (trigger == SosTrigger.shake) {
+        await shakeChannel.invokeMethod('finish', false);
+      }
       if (mounted) _syncRefresh();
     }
   }

@@ -9,6 +9,9 @@ import '../../services/safety_location.dart';
 import '../../services/safety_services.dart';
 import '../../services/sos_coordinator.dart';
 
+const tileChannel = MethodChannel('guardme/tile');
+Future<void> closeTile() => tileChannel.invokeMethod<void>('close');
+
 class SosSheet extends StatefulWidget {
   const SosSheet({
     super.key,
@@ -19,9 +22,11 @@ class SosSheet extends StatefulWidget {
     this.location,
     this.restoreMode,
     this.authorized = false,
+    this.trigger = SosTrigger.manual,
   });
 
   final List<TrustedContact> contacts;
+  final SosTrigger trigger;
   final Future<void> Function()? restoreMode;
   final bool testMode, authorized;
   final VoidCallback manageContacts;
@@ -36,25 +41,136 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
   late final SosCoordinator sos;
   bool _requested = false;
   String? _notice;
+  bool get _liveShake =>
+      widget.trigger == SosTrigger.shake && !widget.testMode && kReleaseMode;
+  Animation<double>? _entrance;
+  bool starting = false;
+  bool get tile => widget.trigger == SosTrigger.quickSettings;
+  bool get _guardedSheet =>
+      _liveShake || (kReleaseMode && widget.trigger == SosTrigger.manual);
+  Timer? _exit;
+
+  Future<void> _beginTile() async {
+    if (!mounted || starting) return;
+    final binding = WidgetsBinding.instance;
+    if (binding.lifecycleState != AppLifecycleState.resumed) return;
+    starting = true;
+    try {
+      await binding.waitUntilFirstFrameRasterized;
+      if (!mounted || _exit != null) return;
+      final ready = await tileChannel.invokeMethod<bool>('begin');
+      if (!mounted || _exit != null) return;
+      if (ready == true &&
+          binding.lifecycleState == AppLifecycleState.resumed &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        sos.start();
+        return;
+      }
+    } on PlatformException {
+      // Fail closed if the host cannot verify presentation.
+    }
+    if (mounted) _close();
+  }
+
+  void _tileStatus() {
+    if (sos.active ||
+        sos.state == SosState.ready ||
+        sos.state == SosState.submitting ||
+        sos.state == SosState.awaiting) {
+      return;
+    }
+    _exit ??= Timer(const Duration(seconds: 3), closeTile);
+  }
+
+  void _track() {
+    if (!_liveShake) return;
+    unawaited(
+      shakeChannel.invokeMethod<void>('outcome', {
+        'state': sos.state.name,
+        'ms': sos.countdownMs,
+      }),
+    );
+    if (sos.state == SosState.cancelled) {
+      unawaited(shakeChannel.invokeMethod<void>('finish', true));
+    }
+  }
+
+  void _entered(AnimationStatus status) {
+    if (status != AnimationStatus.completed || starting || !mounted) return;
+    starting = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final ready = await shakeChannel.invokeMethod<bool>(
+        _liveShake ? 'begin' : 'beginManual',
+      );
+      if (!mounted) return;
+      if (ready != true ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        _close();
+        return;
+      }
+      sos.start();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     sos = SosCoordinator(
+      trigger: widget.trigger,
       restoreMode: widget.restoreMode,
       contacts: widget.contacts,
       testMode: widget.testMode,
       authorized: widget.authorized,
       readSettings: widget.readSettings,
       location: widget.location,
-    )..start();
+    );
+    if (tile) {
+      sos.addListener(_tileStatus);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _beginTile());
+    } else if (_guardedSheet) {
+      sos.addListener(_track);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _entrance = ModalRoute.of(context)?.animation;
+        _entrance?.addStatusListener(_entered);
+        _entered(_entrance?.status ?? AnimationStatus.completed);
+      });
+    } else if (widget.trigger == SosTrigger.manual) {
+      sos.start();
+    } else {
+      // A detector rehearsal must have a visible, cancellable sheet first.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed &&
+            widget.testMode) {
+          sos.start();
+        }
+      });
+    }
     unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
+    if (tile) {
+      if (state == AppLifecycleState.resumed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _beginTile());
+        WidgetsBinding.instance.scheduleFrame();
+      } else if (sos.state != SosState.idle ||
+          state == AppLifecycleState.paused ||
+          state == AppLifecycleState.detached) {
+        _close();
+      }
+      return;
+    }
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       sos.cancel();
@@ -62,6 +178,21 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
   }
 
   void _close() {
+    if (tile) {
+      if (_closing) return;
+      _closing = true;
+      final cancelling =
+          sos.state == SosState.idle ||
+          sos.active ||
+          sos.state == SosState.ready;
+      sos.cancel();
+      _exit?.cancel();
+      _exit = Timer(
+        Duration.zero,
+        () => tileChannel.invokeMethod<void>('close', cancelling),
+      );
+      return;
+    }
     sos.cancel();
     if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
   }
@@ -93,21 +224,99 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _exit?.cancel();
+    sos.removeListener(_tileStatus);
+    _entrance?.removeStatusListener(_entered);
+    sos.removeListener(_track);
     WidgetsBinding.instance.removeObserver(this);
     sos.dispose();
     super.dispose();
   }
 
+  bool _closing = false;
+
+  Widget _restricted(ThemeData theme) {
+    final pending =
+        sos.state == SosState.idle || sos.active || sos.state == SosState.ready;
+    final status = switch (sos.state) {
+      SosState.idle || SosState.countdown => '${sos.remaining}',
+      SosState.preparing || SosState.ready => 'Preparing SOS',
+      SosState.submitting => 'Sending SOS',
+      SosState.awaiting => 'Checking delivery',
+      SosState.sent => 'SMS sent. Delivery unconfirmed.',
+      SosState.delivered => 'Delivery confirmed',
+      SosState.deliveryFailed => 'Delivery failed',
+      SosState.partial => 'Partial transmission',
+      SosState.unknown => 'Transmission unconfirmed',
+      SosState.simulated => 'Test complete. No SMS sent.',
+      SosState.cancelled => 'Cancelled',
+      _ => 'SOS unavailable. Unlock and check GuardME.',
+    };
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    children: [
+                      Text(
+                        widget.testMode
+                            ? 'GuardME SOS · Test Mode'
+                            : 'GuardME SOS',
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          status,
+                          style:
+                              (sos.state == SosState.idle ||
+                                  sos.state == SosState.countdown)
+                              ? theme.textTheme.displayLarge?.copyWith(
+                                  color: theme.colorScheme.error,
+                                )
+                              : theme.textTheme.titleMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 60,
+                child: FilledButton.tonal(
+                  onPressed: _close,
+                  child: Text(pending ? 'Cancel SOS' : 'Close SOS'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
+    canPop: !tile,
     onPopInvokedWithResult: (popped, _) {
+      if (tile) return _close();
       if (popped) sos.cancel();
     },
     child: ListenableBuilder(
       listenable: sos,
       builder: (context, _) {
         final theme = Theme.of(context);
-        final countdown = sos.state == SosState.countdown;
+        if (tile) return _restricted(theme);
+        final pending = _guardedSheet && sos.state == SosState.idle;
+        final countdown = sos.state == SosState.countdown || pending;
         final issue = sos.fix?.issue;
         final alert = sos.payload;
         return SafeArea(
@@ -118,7 +327,11 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  widget.testMode
+                  _liveShake
+                      ? 'REAL SMS · SHAKE SOS'
+                      : widget.trigger != SosTrigger.manual
+                      ? 'SIMULATION · NO SMS'
+                      : widget.testMode
                       ? 'TEST MODE · SIMULATION'
                       : widget.authorized
                       ? 'REAL SMS · MANUAL SOS'
@@ -128,7 +341,15 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                   ),
                 ),
                 Text(
-                  sos.active ? 'Preparing SOS' : 'Emergency options',
+                  !sos.active && !pending
+                      ? 'Emergency options'
+                      : switch (widget.trigger) {
+                          SosTrigger.manual => 'Preparing SOS',
+                          SosTrigger.shake => 'Shake detected',
+                          SosTrigger.quickSettings => 'GuardME SOS',
+                          SosTrigger.voice => 'Voice alert detected',
+                          SosTrigger.impact => 'Fall or impact detected',
+                        },
                   style: theme.textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 16),
@@ -146,7 +367,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                if (sos.active || sos.state == SosState.ready) ...[
+                if (pending || sos.active || sos.state == SosState.ready) ...[
                   const SizedBox(height: 16),
                   FilledButton.tonal(
                     onPressed: _close,

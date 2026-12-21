@@ -1,3 +1,4 @@
+import '../ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -13,7 +14,7 @@ class SmsSetting extends StatefulWidget {
 }
 
 class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
-  late bool enabled = widget.settings().smsAuthorized;
+  bool get enabled => widget.settings().smsAuthorized;
   late final probe = probeProfiles();
   bool busy = false;
   Map<String, dynamic> status = {};
@@ -51,7 +52,7 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
             title: const Text('Authorize real SMS?'),
             scrollable: true,
             content: const Text(
-              'With Test Mode off, manual SOS can automatically send real SMS to each selected trusted contact after 3 seconds, including location when available. Android permission and cellular service are required. GuardME uses the default SMS SIM. Charges may apply for each recipient and each multipart segment. Submitted SMS cannot be recalled.${kDebugMode ? ' This build sends test messages only. Use consenting recipients only.' : ''}',
+              'With Test Mode off, manual SOS, the Quick Settings tile and enabled hard-shake alerts can send real SMS to each selected trusted contact after a 3-second countdown, including location when available. Tap Cancel SOS to stop. Background shake alerts require opening the notification first. GuardME uses the default SMS SIM. Charges may apply. Submitted SMS cannot be recalled.${kDebugMode ? ' This build sends test messages only. Use consenting recipients only.' : ''}',
             ),
             actions: [
               TextButton(
@@ -69,7 +70,6 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
       }
       await widget.save(widget.settings().configure(smsAuthorized: value));
       if (!mounted) return;
-      setState(() => enabled = value);
       if (value) await refresh(request: true);
     } catch (_) {
       if (mounted) {
@@ -88,16 +88,25 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Automatic Emergency SMS'),
-        value: enabled,
-        onChanged: busy ? null : toggle,
-        subtitle: Text(
-          '${enabled ? "Authorized" : "Off"} · ${widget.settings().testMode ? "Test Mode overrides SMS" : "Test Mode off"}\n${smsReasons[status["permission"]] ?? "Permission unknown"}\n${smsReasons[status["service"]] ?? "SMS availability unknown"}',
-        ),
+      settingSwitch(
+        Icons.location_on_outlined,
+        'Automatic Emergency SMS',
+        !enabled
+            ? 'Off'
+            : widget.settings().testMode
+            ? 'Test Mode · No SMS'
+            : widget.settings().recipients.isEmpty
+            ? 'Select a trusted contact'
+            : status['permission'] != 'granted'
+            ? smsReasons[status['permission']] ?? 'Check permission'
+            : status['service'] != 'ready'
+            ? smsReasons[status['service']] ?? 'Check SMS service'
+            : 'SOS · 3s to cancel',
+        blue,
+        enabled,
+        busy ? null : toggle,
       ),
-      if (kDebugMode)
+      if (kDebugMode && showEngineeringChecks)
         FutureBuilder<List<String>>(
           future: probe,
           builder: (_, snapshot) {

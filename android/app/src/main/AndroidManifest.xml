@@ -3,8 +3,11 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.SEND_SMS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-feature android:name="android.hardware.telephony" android:required="false"/>
     <application
         android:label="GuardME"
@@ -13,6 +16,30 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <receiver android:name=".SmsReceipt" android:exported="false"/>
+        <service android:name=".SosTile" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:label="GuardME SOS" android:icon="@drawable/sos_shield">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+        <activity android:name=".LockedTileConfirmation" android:exported="false"
+            android:showWhenLocked="true"
+            android:launchMode="singleTask" android:taskAffinity="com.example.guardme.sos"
+            android:excludeFromRecents="true" android:allowTaskReparenting="false"
+            android:theme="@style/NormalTheme" android:hardwareAccelerated="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"/>
+        <activity android:name=".TileConfirmation" android:exported="false"
+            android:launchMode="singleTask" android:taskAffinity="com.example.guardme.sos"
+            android:excludeFromRecents="true" android:allowTaskReparenting="false"
+            android:theme="@style/NormalTheme" android:hardwareAccelerated="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"/>
+        <receiver android:name=".CancelShake" android:exported="false"/>
+        <service android:name=".GuardianService" android:exported="false"
+            android:stopWithTask="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled continuous local accelerometer monitoring for personal safety with a visible stop action"/>
+        </service>
         <service android:name=".LocationRefreshService" android:exported="false"
             android:stopWithTask="true" android:foregroundServiceType="location"/>
         <activity

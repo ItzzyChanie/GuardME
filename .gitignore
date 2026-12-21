@@ -32,6 +32,12 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+/GuardME_Part4_Reports.zip
+*.jks
+*.keystore
+**/key.properties
+*.apk
+*.aab
 
 # Symbolication related
 app.*.symbols

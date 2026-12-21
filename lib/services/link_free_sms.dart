@@ -40,8 +40,7 @@ String coordinates(Position p) {
   return 'GPS: Latitude: ${p.latitude.toStringAsFixed(6)}, Longitude: ${p.longitude.toStringAsFixed(6)}';
 }
 
-// Only the basic GSM alphabet is used here. The length budget is a formatting
-// preference. Android always divides the final body before choosing a route.
+// Only basic GSM characters. Android also checks the actual segment count.
 String linkFreeMessage(
   DateTime activation,
   Position? position, {
@@ -75,9 +74,11 @@ String linkFreeMessage(
     '$prefix${status.replaceFirst("Accuracy: ", "Acc: ").replaceFirst(" fix: ", ": ")} $stamp',
     '$prefix$short $stamp',
     '$prefix$short ${smsTimestamp(activation, compact: true)}',
+    '$prefix$short ${RegExp(r"\d\d:\d\d").firstMatch(stamp)![0]}',
+    '$prefix$short',
   ];
   return variants.firstWhere(
     (s) => s.length <= 160,
-    orElse: () => variants.last,
+    orElse: () => '$opening\nGPS: Location unavailable.\n$stamp',
   );
 }

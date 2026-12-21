@@ -580,6 +580,48 @@ void main() {
     expect(body.length, lessThanOrEqualTo(160));
   });
 
+  test(
+    'all selected recipients share one event and each receive one handoff',
+    () async {
+      final extra = List.generate(
+        3,
+        (i) => TrustedContact(
+          name: 'Extra $i',
+          phone: '+1202555011$i',
+          selected: i != 2,
+        ),
+      );
+      for (final contact in extra) {
+        settings = settings.upsert(contact);
+        results[contact.id] = ['delivered'];
+      }
+      final payload = alert(settings.recipients);
+      await sender.dispatch(payload);
+      await sender.dispatch(payload);
+      expect(calls, hasLength(4));
+      expect(
+        calls.map((c) => c.arguments['recipient']),
+        unorderedEquals([a.id, b.id, extra.first.id, extra[1].id]),
+      );
+      expect(calls.every((c) => c.arguments['event'] == payload.id), isTrue);
+    },
+  );
+
+  test('a cooldown cannot expire midway through the same event', () async {
+    var reads = 0;
+    final blocked = AndroidSmsDispatcher(
+      () async {
+        status['waitMs'] = ++reads == 1 ? 1 : 0;
+        return settings;
+      },
+      (_) {},
+      polls: 0,
+    );
+    await blocked.dispatch(alert(settings.recipients));
+    expect(blocked.outcomes.map((row) => row.issue), ['cooldown', 'cooldown']);
+    expect(calls, isEmpty);
+  });
+
   testWidgets('gap blocks a new SOS without scheduling a delayed retry', (
     tester,
   ) async {

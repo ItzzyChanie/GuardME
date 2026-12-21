@@ -3,31 +3,65 @@ package com.example.guardme
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
-import io.flutter.embedding.android.FlutterActivity
+import android.os.SystemClock
+import android.os.PowerManager
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
-    private val sms by lazy { EmergencySms(this) }
+class MainActivity : SosHost() {
+    var shakeChannel: MethodChannel? = null
+        private set
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        ShakeAlert.open(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) sosGate.interrupt(this)
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) ShakeAlert.deliver() else ShakeAlert.focusLost()
+    }
     private val refreshIntent get() = Intent(this, LocationRefreshService::class.java)
     private var notificationResult: MethodChannel.Result? = null
 
+    override fun onStart() {
+        super.onStart()
+        Guardian.init(this)
+        Guardian.visibility(true)
+    }
+
+    override fun onStop() {
+        Guardian.visibility(false)
+        super.onStop()
+    }
+
+    override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        if (args?.contains("guardian") == true) {
+            Guardian.dump(writer)
+            Tap.dump(writer)
+        }
+        else super.dump(prefix, fd, writer, args)
+    }
+
     override fun onDestroy() {
+        sosGate.release(this)
+        ShakeAlert.detach(this)
+        shakeChannel = null
         stopService(refreshIntent)
         notificationResult?.success(false)
         notificationResult = null
         super.onDestroy()
     }
-    var foreground = false
-        private set
 
     override fun onResume() {
         super.onResume()
-        foreground = true
+        ShakeAlert.deliver()
     }
 
     override fun onPause() {
-        foreground = false
+        sosGate.interrupt(this)
+        ShakeAlert.focusLost()
         super.onPause()
     }
 
@@ -42,6 +76,56 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        Guardian.init(this)
+        ShakeAlert.attach(this)
+        ShakeAlert.open(intent)
+        shakeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/shake")
+        shakeChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "policy" -> {
+                    val trial = call.argument<Boolean>("supervised") == true
+                    Guardian.trialMode(trial)
+                    ShakeAlert.policy(call.argument<Boolean>("armed") == true)
+                    result.success(true)
+                }
+                "reserveManual" -> result.success(foreground && hasWindowFocus() &&
+                    !locked && !sosBlocked() && sosGate.reserve(this))
+                "beginManual" -> {
+                    val ready = foreground && hasWindowFocus() && !locked && window.decorView.isShown &&
+                        getSystemService(PowerManager::class.java)!!.isInteractive &&
+                        sosGate.begin(this, SystemClock.elapsedRealtime())
+                    if (ready) Tap.record("manual countdown")
+                    result.success(ready)
+                }
+                "endManual" -> {
+                    sosGate.release(this)
+                    result.success(null)
+                }
+                "begin" -> result.success(ShakeAlert.begin())
+                "finish" -> {
+                    ShakeAlert.finish(if (call.arguments == true) "cancelled" else "closed")
+                    result.success(true)
+                }
+                "outcome" -> {
+                    val state = call.argument<String>("state")
+                    if (state != null && state.matches(Regex("[A-Za-z]+"))) {
+                        ShakeAlert.record("SOS state=$state countdownMs=${call.argument<Int>("ms")}")
+                    }
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/motion")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "motion", "background" -> Guardian.configure(call.method, call.arguments == true)
+                    "sensitivity" -> Guardian.sensitivity(call.arguments as? String ?: "")
+                    "state" -> Unit
+                    else -> return@setMethodCallHandler result.notImplemented()
+                }
+                result.success(Guardian.state())
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/refresh")
             .setMethodCallHandler { call, result ->
                 try {
@@ -71,18 +155,15 @@ class MainActivity : FlutterActivity() {
                     result.success(false)
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/location_clock")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/tile")
             .setMethodCallHandler { call, result ->
-                if (call.method != "sample") result.notImplemented()
-                else result.success(mapOf(
-                    "wall" to System.currentTimeMillis(),
-                    "elapsed" to android.os.SystemClock.elapsedRealtime(),
-                    "boot" to android.provider.Settings.Global.getInt(
-                        contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
-                ))
+                when (call.method) {
+                    "allowed" -> result.success(lockAllowed)
+                    "allow" -> result.success(foreground && hasWindowFocus() && !locked &&
+                        tilePrefs.edit().putBoolean("allow", call.arguments == true).commit())
+                    else -> result.notImplemented()
+                }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/emergency_sms")
-            .setMethodCallHandler(sms::handle)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "guardme/communication",

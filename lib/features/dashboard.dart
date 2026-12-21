@@ -1,3 +1,4 @@
+import 'guardian.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../ui.dart';
@@ -26,46 +27,7 @@ class Dashboard extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        panel(
-          [
-            section(
-              'AI Guardian Status',
-              action: badge('Inactive', color: muted),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final item in [
-                  (Icons.shield_outlined, 'Background Protection'),
-                  (Icons.mic_none, 'Voice Detection'),
-                  (Icons.sensors, 'Motion Detection'),
-                ])
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: panel(
-                        [
-                          Icon(item.$1, color: blue),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${item.$2}\nOff',
-                            textAlign: TextAlign.center,
-                            style: bodyStyle,
-                          ),
-                        ],
-                        padding: 7,
-                        color: soft,
-                        radius: 12,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-          padding: 22,
-          radius: 24,
-        ),
+        panel([const GuardianPanel()], padding: 22, radius: 24),
         const SizedBox(height: 40),
         Center(
           child: Container(
@@ -101,6 +63,8 @@ class Dashboard extends StatelessWidget {
           child: Text(
             testMode
                 ? 'SOS simulation · Uses location if allowed. No SMS sent.'
+                : authorized && count == 0
+                ? 'Select a trusted contact to receive SOS messages.'
                 : authorized
                 ? kDebugMode
                       ? profileD3

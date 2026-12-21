@@ -1,0 +1,277 @@
+import '../ui.dart';
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+
+class MotionSensitivity extends StatefulWidget {
+  const MotionSensitivity({super.key});
+  @override
+  State<MotionSensitivity> createState() => _MotionSensitivityState();
+}
+
+class _MotionSensitivityState extends State<MotionSensitivity> {
+  String? selected;
+  int revision = 0;
+  @override
+  void initState() {
+    super.initState();
+    sync();
+  }
+
+  Future<void> sync([String? choice]) async {
+    final token = ++revision;
+    try {
+      final state = await _GuardianPanelState.channel
+          .invokeMapMethod<String, dynamic>(
+            choice == null ? 'state' : 'sensitivity',
+            choice,
+          );
+      if (mounted && token == revision) {
+        setState(() => selected = state?['sensitivity'] as String?);
+      }
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update sensitivity.')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 6,
+    children: [
+      for (final label in ['Low', 'Medium', 'High'])
+        ChoiceChip(
+          label: Text(label),
+          showCheckmark: false,
+          selected: label == selected,
+          onSelected: selected == null ? null : (_) => sync(label),
+        ),
+    ],
+  );
+}
+
+class GuardianPanel extends StatefulWidget {
+  const GuardianPanel({super.key, this.settings = false});
+  final bool settings;
+
+  @override
+  State<GuardianPanel> createState() => _GuardianPanelState();
+}
+
+class _GuardianPanelState extends State<GuardianPanel>
+    with WidgetsBindingObserver {
+  static const channel = MethodChannel('guardme/motion');
+  Map<String, dynamic> data = {};
+  Timer? timer;
+  int request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    update();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    timer?.cancel();
+    if (state == AppLifecycleState.resumed) update();
+  }
+
+  Future<void> update([String method = 'state', bool? enabled]) async {
+    final token = ++request;
+    timer?.cancel();
+    try {
+      if (method == 'background' && enabled == true) {
+        await const MethodChannel(
+          'guardme/refresh',
+        ).invokeMethod<bool>('permission');
+        if (!mounted) return;
+      }
+      final result = await channel.invokeMapMethod<String, dynamic>(
+        method,
+        enabled,
+      );
+      if (!mounted || result == null) return;
+      if (token != request) {
+        if (method != 'state') update();
+        return;
+      }
+      setState(() => data = result);
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        timer = Timer(const Duration(seconds: 1), update);
+      }
+    } on MissingPluginException {
+      // Preview builds without Android sensor support.
+    } on PlatformException {
+      if (mounted) setState(() => data = {});
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = data['active'] == true;
+    final running = data['service'] == true;
+    final motion = data['motion'] == true;
+    final background = data['background'] == true;
+
+    final available = data['available'] == true;
+    final paused = motion && !active;
+    final interrupted =
+        active && ((data['gaps'] ?? 0) > 0 || (data['stalls'] ?? 0) > 0);
+    if (widget.settings) {
+      return Column(
+        children: [
+          settingSwitch(
+            Icons.vibration,
+            'Motion Detection',
+            !available
+                ? 'Unavailable'
+                : paused
+                ? 'Waiting for sensor'
+                : kReleaseMode
+                ? 'Hard shake · 3s to cancel'
+                : 'Monitor only · No auto SOS',
+            violet,
+            motion,
+            data.isEmpty || (!available && !motion)
+                ? null
+                : (v) => update('motion', v),
+          ),
+          const Divider(),
+          settingSwitch(
+            Icons.emergency_share,
+            'Hard Fall & Impact',
+            'Unavailable',
+            red,
+            false,
+            null,
+          ),
+          const Divider(),
+          settingSwitch(
+            Icons.verified_user,
+            'Background Protection',
+            running
+                ? 'Monitoring in background'
+                : background && motion
+                ? (data['reason'] ==
+                          'Allow notifications for background monitoring'
+                      ? 'Allow notifications in Settings'
+                      : 'Service inactive')
+                : background
+                ? 'Waiting for motion'
+                : 'Monitor when minimized',
+            green,
+            background,
+            data.isEmpty ? null : (v) => update('background', v),
+          ),
+        ],
+      );
+    }
+    final status = !available
+        ? 'Unavailable'
+        : active
+        ? 'Monitoring'
+        : paused
+        ? 'Waiting'
+        : 'Inactive';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        section(
+          'AI Guardian Status',
+          action: badge(status, color: active ? green : muted),
+        ),
+        const SizedBox(height: 16),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final item in [
+                (
+                  Icons.shield_outlined,
+                  'Background Protection',
+                  running ? 'On' : 'Off',
+                  running,
+                ),
+                (Icons.mic_none, 'Voice Detection', 'Unavailable', false),
+                (
+                  Icons.sensors,
+                  'Motion Detection',
+                  !available
+                      ? 'Unavailable'
+                      : active
+                      ? 'On'
+                      : paused
+                      ? 'Waiting'
+                      : 'Off',
+                  active,
+                ),
+              ])
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: panel(
+                      [
+                        Icon(item.$1, color: blue),
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            item.$2.replaceFirst(' ', '\n'),
+                            semanticsLabel: item.$2,
+                            textAlign: TextAlign.center,
+                            style: labelStyle.copyWith(fontSize: 13),
+                          ),
+                        ),
+                        const Spacer(),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            item.$3,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: item.$4 ? green : muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                      padding: 7,
+                      color: soft,
+                      radius: 12,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (interrupted || (motion && background && !running))
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              background && !running
+                  ? 'Background monitoring inactive'
+                  : 'Sensor delay detected this session',
+              style: bodyStyle,
+              textAlign: TextAlign.center,
+            ),
+          ),
+      ],
+    );
+  }
+}

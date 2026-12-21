@@ -1,3 +1,4 @@
+import '../ui.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -91,14 +92,12 @@ class _LocationSettingsPanelState extends State<LocationSettingsPanel>
         final age = saved.ageAt(await widget.store.clock());
         if (!mounted || session != token) return;
         if (age != null) {
-          final acquired = saved.position.timestamp
+          final time = saved.position.timestamp
               .toLocal()
               .toIso8601String()
-              .substring(0, 19)
-              .replaceFirst('T', ' ');
+              .substring(11, 16);
           message =
-              'Saved fix acquired $acquired · ${saved.position.accuracy.ceil()} m · ${saved.source}\n'
-              '${age.inSeconds}s old at check · ${age <= const Duration(minutes: 5) ? "Within 5-minute limit" : "Too old for SOS"}';
+              'Saved at $time · ${age <= const Duration(minutes: 5) ? "Encrypted" : "Too old for SOS"}';
           final left =
               Duration(minutes: widget.settings().retentionMinutes) - age;
           expiry = Timer(
@@ -239,13 +238,17 @@ class _LocationSettingsPanelState extends State<LocationSettingsPanel>
       if (widget.settings().saveLocation) await location.retain(fix);
       if (!mounted || token != session) return;
       request = null;
+      notice = fix.position == null
+          ? fix.detail
+          : fix.cached
+          ? 'Using a saved location.'
+          : 'Location refreshed.';
       setState(
         () => measurements.add(
           '${seconds}s window · ${timer.elapsedMilliseconds} ms · ${fix.source} · ${fix.detail}',
         ),
       );
     }
-    notice = 'Location check complete. No SMS sent.';
   }
 
   Future<void> rehearse(int token) async {
@@ -304,51 +307,78 @@ class _LocationSettingsPanelState extends State<LocationSettingsPanel>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: settings.saveLocation,
-          onChanged: busy ? null : configure,
-          title: const Text('Save Last Known Location'),
-          subtitle: const Text(
-            'One encrypted fix. SOS uses it for up to 5 minutes.',
-          ),
+        settingSwitch(
+          Icons.location_on_outlined,
+          'Save Last Known Location',
+          settings.saveLocation ? summary : 'One encrypted location',
+          blue,
+          settings.saveLocation,
+          busy ? null : configure,
         ),
-        Text(summary),
         if (settings.saveLocation) ...[
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Automatic location refresh'),
-            subtitle: Text(
-              settings.autoRefresh
-                  ? widget.automatic.status
-                  : 'While using GuardME or with the screen locked',
-            ),
-            value: settings.autoRefresh,
-            onChanged: busy ? null : configureRefresh,
+          const Divider(),
+          settingSwitch(
+            Icons.autorenew,
+            'Automatic location refresh',
+            settings.autoRefresh ? widget.automatic.status : 'Even when locked',
+            green,
+            settings.autoRefresh,
+            busy ? null : configureRefresh,
           ),
-          DropdownButton<int>(
-            value: settings.retentionMinutes,
-            isExpanded: true,
-            items: [
-              for (final m in [5, 10, 15, 30])
-                DropdownMenuItem(value: m, child: Text('Keep for $m minutes')),
-            ],
-            onChanged: busy
-                ? null
-                : (m) => run(
-                    (_) => widget.save(settings.configure(retentionMinutes: m)),
+          const Divider(),
+          Row(
+            children: [
+              tileIcon(Icons.history, color: violet),
+              const SizedBox(width: 16),
+              Expanded(
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<int>(
+                    value: settings.retentionMinutes,
+                    isExpanded: true,
+                    items: [
+                      for (final m in [5, 10, 15, 30])
+                        DropdownMenuItem(
+                          value: m,
+                          child: Text('Keep for $m minutes'),
+                        ),
+                    ],
+                    onChanged: busy
+                        ? null
+                        : (m) => run(
+                            (_) => widget.save(
+                                widget.settings().configure(retentionMinutes: m),
+                            ),
+                          ),
                   ),
-          ),
-          TextButton(
-            onPressed: busy ? null : () => run((_) => widget.store.delete()),
-            child: const Text('Delete Saved Location'),
+                ),
+              ),
+            ],
           ),
         ],
-        FilledButton.tonal(
-          onPressed: busy ? null : () => run((t) => measure(t, [6])),
-          child: const Text('Refresh Location'),
+        Wrap(
+          alignment: WrapAlignment.spaceEvenly,
+          children: [
+            TextButton.icon(
+              icon: const Icon(Icons.refresh),
+              onPressed: busy ? null : () => run((t) => measure(t, [6])),
+              label: const Text('Refresh', semanticsLabel: 'Refresh Location'),
+            ),
+            if (settings.saveLocation)
+              TextButton.icon(
+                icon: const Icon(Icons.delete_outline),
+                onPressed: busy
+                    ? null
+                    : () => run((_) => widget.store.delete()),
+                label: const Text(
+                  'Delete',
+                  semanticsLabel: 'Delete Saved Location',
+                ),
+              ),
+          ],
         ),
-        if (kDebugMode && settings.testMode) ...[
+        if (kDebugMode &&
+            settings.testMode &&
+            (showEngineeringChecks || profileD3)) ...[
           OutlinedButton(
             onPressed: busy
                 ? null
@@ -374,7 +404,8 @@ class _LocationSettingsPanelState extends State<LocationSettingsPanel>
             child: const Text('Cancel check'),
           ),
         if (notice.isNotEmpty) Text(notice),
-        for (final m in measurements) Text(m),
+        if (showEngineeringChecks || profileD3)
+          for (final m in measurements) Text(m),
         if (preview != null)
           ExpansionTile(
             title: const Text('Simulated SOS preview'),

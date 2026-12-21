@@ -195,3 +195,21 @@ class GuardNavigation extends StatelessWidget {
     ),
   );
 }
+
+Widget settingSwitch(
+  IconData icon,
+  String name,
+  String detail,
+  Color color,
+  bool value,
+  ValueChanged<bool>? onChanged,
+) => SwitchListTile(
+  contentPadding: EdgeInsets.zero,
+  secondary: tileIcon(icon, color: color),
+  title: Text(name, style: labelStyle),
+  subtitle: Text(detail, style: bodyStyle),
+  value: value,
+  onChanged: onChanged,
+);
+
+const showEngineeringChecks = bool.fromEnvironment('GUARDME_DIAGNOSTICS');

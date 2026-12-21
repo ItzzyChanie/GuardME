@@ -54,7 +54,16 @@ class Capture implements SosDispatcher {
   }
 }
 
+// Widget tests have no device rasterizer. Release the first frame explicitly.
+class _SosBinding extends AutomatedTestWidgetsFlutterBinding {
+  Completer<void>? raster;
+  @override
+  Future<void> get waitUntilFirstFrameRasterized =>
+      raster?.future ?? super.waitUntilFirstFrameRasterized;
+}
+
 void main() {
+  final binding = _SosBinding();
   late FakeProvider provider;
   late Capture capture;
   late SafetySettings saved;
@@ -78,6 +87,62 @@ void main() {
     );
     addTearDown(sos.dispose);
     return sos;
+  }
+
+  for (final allow in [true, false]) {
+    testWidgets('tile protects details and respects visibility gate $allow', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final calls = <String>[];
+      final raster = binding.raster = Completer<void>();
+      addTearDown(() => binding.raster = null);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        tileChannel,
+        (call) async {
+          calls.add(call.method);
+          return call.method == 'begin' ? allow : null;
+        },
+      );
+      var reads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SosSheet(
+              trigger: SosTrigger.quickSettings,
+              contacts: saved.recipients,
+              testMode: true,
+              readSettings: () async {
+                reads++;
+                return saved;
+              },
+              location: SafetyLocation(provider: provider),
+              manageContacts: () => fail('restricted route'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('Cancel SOS'), findsOneWidget);
+      expect(find.textContaining(first.phone), findsNothing);
+      expect(find.text(first.name), findsNothing);
+      expect(find.textContaining('Settings'), findsNothing);
+      await tester.pump(countdown);
+      expect(calls, isEmpty);
+      raster.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls.where((m) => m == 'begin'), hasLength(1));
+      if (allow) {
+        expect(find.text('2'), findsOneWidget);
+        await tester.tap(find.text('Cancel SOS'));
+      }
+      await tester.pump(countdown);
+      expect(reads, 0);
+      expect(calls, ['begin', 'close']);
+      expect(provider.controller.hasListener, isFalse);
+    });
   }
 
   testWidgets(
@@ -227,27 +292,107 @@ void main() {
     expect(capture.calls, hasLength(1));
   });
 
-  testWidgets('minimization cancels the active modal and never resumes it', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SosSheet(
-            contacts: saved.recipients,
-            readSettings: () async => saved,
-            location: SafetyLocation(provider: provider, now: () => time),
-            testMode: true,
-            manageContacts: () {},
+  for (final trigger in [
+    SosTrigger.shake,
+    SosTrigger.voice,
+    SosTrigger.impact,
+  ]) {
+    testWidgets('$trigger rehearsal shows 3, 2, 1 and allows cancellation', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      var reads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => SosSheet(
+                    trigger: trigger,
+                    contacts: saved.recipients,
+                    readSettings: () async {
+                      reads++;
+                      return saved;
+                    },
+                    testMode: true,
+                    location: SafetyLocation(
+                      provider: provider,
+                      now: () => time,
+                    ),
+                    manageContacts: () {},
+                  ),
+                ),
+                child: const Text('Rehearse'),
+              ),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump(budget);
-    expect(find.textContaining('SOS cancelled'), findsOneWidget);
-    expect(provider.controller.hasListener, isFalse);
-  });
+      );
+      await tester.tap(find.text('Rehearse'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('3'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('2'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('1'), findsOneWidget);
+      await tester.tap(find.text('Cancel SOS'));
+      await tester.pumpAndSettle();
+      await tester.pump(budget);
+      expect(reads, 0);
+      expect(find.byType(SosSheet), findsNothing);
+      expect(provider.controller.hasListener, isFalse);
+    });
+    testWidgets('$trigger cannot use live SMS even with manual authorization', (
+      tester,
+    ) async {
+      provider.on = false;
+      final live = saved.configure(testMode: false, smsAuthorized: true);
+      final sos = SosCoordinator(
+        trigger: trigger,
+        contacts: live.recipients,
+        readSettings: () async => live,
+        testMode: false,
+        authorized: true,
+        location: SafetyLocation(provider: provider, now: () => time),
+      );
+      addTearDown(sos.dispose);
+      sos.start();
+      await tester.pump(countdown);
+      expect(sos.state, SosState.disabled);
+      expect(sos.sms.started, isFalse);
+    });
+  }
+
+  for (final interruption in [
+    AppLifecycleState.inactive,
+    AppLifecycleState.paused,
+  ]) {
+    testWidgets('$interruption cancels the active modal and never resumes it', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SosSheet(
+              contacts: saved.recipients,
+              readSettings: () async => saved,
+              location: SafetyLocation(provider: provider, now: () => time),
+              testMode: true,
+              manageContacts: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(interruption);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(budget);
+      expect(find.textContaining('SOS cancelled'), findsOneWidget);
+      expect(provider.controller.hasListener, isFalse);
+    });
+  }
 }

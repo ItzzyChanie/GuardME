@@ -74,6 +74,7 @@ void main() {
       expect(body, contains('Approx.'));
       expect(body, contains('5000m'));
       expect(body, contains('12:30'));
+      expect(body.length, lessThanOrEqualTo(160));
     },
   );
   test('all templates use basic GSM characters and contain no links', () {

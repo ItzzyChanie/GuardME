@@ -41,6 +41,60 @@ void main() {
 
   tearDown(() => platform.setMockMethodCallHandler(channel, null));
 
+  testWidgets('re-authorizing SMS in Settings updates Home for one contact', (
+    tester,
+  ) async {
+    const sms = MethodChannel('guardme/emergency_sms');
+    platform.setMockMethodCallHandler(sms, (call) async {
+      expect(call.method, anyOf('check', 'request'));
+      return {'permission': 'granted', 'service': 'ready'};
+    });
+    addTearDown(() => platform.setMockMethodCallHandler(sms, null));
+    final storage = _MemoryStorage()
+      ..settings = SafetySettings(
+        contacts: [TrustedContact(name: 'A', phone: '+12025550101')],
+        testMode: false,
+        smsAuthorized: true,
+      );
+    await tester.pumpWidget(MainApp(storage: storage));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final target = find.text(label).last;
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('More');
+    await tester.drag(find.byType(ListView), const Offset(0, -430));
+    await tester.pumpAndSettle();
+    await tap('Settings');
+    const setting = 'Automatic Emergency SMS';
+    await tester.scrollUntilVisible(
+      find.text(setting),
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tap(setting);
+    expect(storage.settings.smsAuthorized, isFalse);
+    await tap(setting);
+    await tap('Authorize');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(storage.settings.smsAuthorized, isTrue);
+    await tap('Home');
+    expect(find.text('Automatic Emergency SMS is disabled.'), findsNothing);
+    expect(find.text('1 trusted contact selected.'), findsOneWidget);
+    expect(storage.settings.testMode, isFalse);
+    expect(calls, isEmpty);
+  });
+
   testWidgets('preview routes and variants stay local on a compact phone', (
     tester,
   ) async {

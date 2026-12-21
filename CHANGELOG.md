@@ -1,0 +1,21 @@
+# GuardME changelog
+
+## v0.4.0 — 21 December 2026
+
+### Added
+
+- Added Android accelerometer monitoring with three sensitivity levels, optional foreground service, notification stop control and status based on recent samples.
+- Added foreground Shake-to-SOS and a background notification that requires review before a countdown can start.
+- Added the GuardME SOS Quick Settings tile with a restricted confirmation activity, cold start, optional lock-screen access and an authenticated fallback. Lock-screen access is off by default. Anyone holding the phone can trigger SOS when this option is enabled.
+
+### Changed
+
+- Manual, shake and tile alerts share the existing coordinator, encrypted contact and location policies, production message and SMS dispatcher. All eligible selected contacts are supported. A 30-second cooldown applies to new events across triggers.
+- Removed the supervised two-recipient requirement and automatic motion shutoff on completion, cancellation and the former ten-minute timeout. The wake lock remains bounded.
+- Delayed countdown start until the confirmation screen is visible. Losing focus invalidates the current manual send. Overlapping alerts and cooldown attempts receive feedback without queuing a retry.
+
+### Limitations
+
+Physical finalization on Vivo V2061 (Android 12) confirmed monitoring past ten minutes, live single- and two-recipient delivery, restricted lock-screen controls, unplugged tile activation after about 16 minutes, recovery after force-stop, and duplicate blocking. Unlock once after reboot. Live delivery to larger groups and testing on other devices remain pending.
+
+The Vivo V2061 running Android 12 can stop monitoring in standby or delay accelerometer callbacks. The tile requires deliberate interaction. See [the physical acceptance report](GuardME_Part4C1_Report.md) and [engineering handoff](GuardME_Part4_Handoff.md) for the scope and evidence.
