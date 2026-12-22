@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
+import 'history.dart';
 import 'link_free_sms.dart';
 import 'safety_location.dart';
 import 'safety_services.dart';
@@ -15,10 +16,13 @@ part 'emergency_sms.dart';
 const shakeChannel = MethodChannel('guardme/shake');
 const supervised = bool.fromEnvironment('GUARDME_SUPERVISED');
 
+bool isSosShortcut(SosTrigger trigger) =>
+    trigger == SosTrigger.quickSettings ||
+    trigger == SosTrigger.homeScreenWidget;
+
 bool supportsLiveTrigger(SosTrigger trigger) =>
     trigger == SosTrigger.manual ||
-    (kReleaseMode &&
-        (trigger == SosTrigger.shake || trigger == SosTrigger.quickSettings));
+    (kReleaseMode && (trigger == SosTrigger.shake || isSosShortcut(trigger)));
 
 enum SosState {
   idle,
@@ -158,6 +162,34 @@ class SosCoordinator extends ChangeNotifier {
       _state == SosState.countdown || _state == SosState.preparing;
   bool _disposed = false;
 
+  String? _lastRecord;
+  void _record(SosState next, {bool interrupted = false}) {
+    final location = sms.preparedFix ?? fix;
+    final record = jsonEncode({
+      'id': id,
+      'created': created.millisecondsSinceEpoch,
+      'method': trigger.name,
+      'test': testMode || next == SosState.simulated,
+      'state': next.name,
+      'active':
+          !interrupted &&
+          (active ||
+              next == SosState.ready ||
+              next == SosState.submitting ||
+              next == SosState.awaiting),
+      'countdownComplete': countdownMs != null,
+      'location': location == null
+          ? 'Not recorded'
+          : location.position == null
+          ? 'Unavailable'
+          : location.source,
+      'issues': [for (final row in sms.outcomes) row.issue ?? 'submitted'],
+    });
+    if (_lastRecord == record) return;
+    _lastRecord = record;
+    unawaited(History.record(record));
+  }
+
   void _set(SosState next) {
     if (next == SosState.submitting) {
       submissionMs ??= _elapsed.elapsedMilliseconds;
@@ -172,6 +204,7 @@ class SosCoordinator extends ChangeNotifier {
       totalMs = _elapsed.elapsedMilliseconds;
     }
     _state = next;
+    _record(next);
     notifyListeners();
   }
 
@@ -287,6 +320,13 @@ class SosCoordinator extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_state != SosState.idle &&
+        (active ||
+            _state == SosState.ready ||
+            _state == SosState.submitting ||
+            _state == SosState.awaiting)) {
+      _record(_state, interrupted: true);
+    }
     sms.closed = true;
     sms.stopped = true;
     _disposed = true;

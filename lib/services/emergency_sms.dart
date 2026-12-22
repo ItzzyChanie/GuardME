@@ -436,7 +436,10 @@ class AndroidSmsDispatcher implements SosDispatcher {
               'event': payload.id,
               'shake': payload.trigger == SosTrigger.shake,
               'quickSettings': payload.trigger == SosTrigger.quickSettings,
+              'homeScreenWidget':
+                  payload.trigger == SosTrigger.homeScreenWidget,
               'recipient': contact.id,
+              'slot': outcomes.length - 1,
               'phone': phone,
               'authorized': latest.smsAuthorized,
               'testMode': latest.testMode,

@@ -59,7 +59,8 @@ internal class SmsPart {
 
 internal class SmsAttempt(
     private val event: String, private val recipient: String,
-    private val sub: Int, val count: Int, private val encoding: String, private val units: Int
+    private val sub: Int, val count: Int, private val encoding: String, private val units: Int,
+    private val slot: Int = 0
 ) {
     val key = UUID.randomUUID().toString()
     val start = SystemClock.elapsedRealtime()
@@ -70,7 +71,7 @@ internal class SmsAttempt(
         // Explicit non-exported target and fixed random URI. Android fills radio extras / PDU.
         val intent = Intent(context, SmsReceipt::class.java)
             .setAction("com.example.guardme.SMS_RECEIPT")
-            .setData(Uri.parse("guardme://sms/$key/$index/$kind"))
+            .setData(Uri.parse("guardme://sms/$key/$index/$kind/$event/$slot"))
         val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val once = if (kind == "sent") PendingIntent.FLAG_ONE_SHOT else 0
         PendingIntent.getBroadcast(context, 0, intent, mutable or once).also { tokens.add(it) }
@@ -90,9 +91,9 @@ class SmsReceipt : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val uri = intent.data ?: return
         val path = uri.pathSegments
-        if (uri.scheme != "guardme" || uri.host != "sms" || path.size != 3) return
-        val attempt = attempts[path[0]] ?: return
-        val part = attempt.parts.getOrNull(path[1].toIntOrNull() ?: return) ?: return
+        if (uri.scheme != "guardme" || uri.host != "sms" || path.size !in listOf(3, 5)) return
+        val attempt = attempts[path[0]]
+        val part = attempt?.parts?.getOrNull(path[1].toIntOrNull() ?: return)
         val report = if (path[2] == "delivery") runCatching {
             val pdu = intent.getByteArrayExtra("pdu")
             if (pdu != null && intent.getStringExtra("format") == "3gpp")
@@ -100,7 +101,14 @@ class SmsReceipt : BroadcastReceiver() {
             else null
         }.getOrNull() else null
         val radio = if (intent.hasExtra("errorCode")) intent.getIntExtra("errorCode", -1) else null
-        part.record(path[2], resultCode, radio, report, SystemClock.elapsedRealtime() - attempt.start)
+        val code = resultCode
+        if (path.size == 5 && path[1] == "0" && path[3] != "probe") {
+            val pending = goAsync()
+            EmergencyHistory.receipt(context.applicationContext, path[3], path[4], path[2],
+                if (path[2] == "sent") code else report) { pending.finish() }
+        }
+        if (attempt == null || part == null) return
+        part.record(path[2], code, radio, report, SystemClock.elapsedRealtime() - attempt.start)
     }
 }
 

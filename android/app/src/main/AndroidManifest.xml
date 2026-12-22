@@ -15,6 +15,17 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <receiver android:name=".SosWidget" android:exported="false" android:label="GuardME SOS">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/sos_widget"/>
+        </receiver>
+        <activity android:name=".WidgetConfirmation" android:exported="false"
+            android:launchMode="singleTask" android:taskAffinity="com.example.guardme.widget"
+            android:excludeFromRecents="true" android:allowTaskReparenting="false"
+            android:theme="@style/NormalTheme" android:hardwareAccelerated="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"/>
         <receiver android:name=".SmsReceipt" android:exported="false"/>
         <service android:name=".SosTile" android:exported="true"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"

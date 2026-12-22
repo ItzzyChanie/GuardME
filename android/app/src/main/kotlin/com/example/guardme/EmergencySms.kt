@@ -131,12 +131,14 @@ class EmergencySms(private val activity: SosHost) {
             call.argument<Boolean>("authorized") != true || call.argument<Boolean>("testMode") != false)
             return blocked("blocked")
         val event = call.argument<String>("event") ?: return blocked("invalid")
+        val widget = call.argument<Boolean>("homeScreenWidget") == true
         val tile = call.argument<Boolean>("quickSettings") == true
-        if (tile != (activity is TileConfirmation) ||
+        val shortcut = activity is TileConfirmation
+        val shake = call.argument<Boolean>("shake") == true
+        if (!WidgetRequest.matchesHost(activity is WidgetConfirmation, shortcut, widget, tile, shake) ||
             (activity is TileConfirmation && (debug || !activity.canSubmit(event))))
             return blocked("cancelled")
-        val shake = call.argument<Boolean>("shake") == true
-        if (!tile && !shake && !debug && !sosGate.permits(activity, event, SystemClock.elapsedRealtime()))
+        if (!shortcut && !shake && !debug && !sosGate.permits(activity, event, SystemClock.elapsedRealtime()))
             return blocked("cancelled")
         if (shake && (debug || !ShakeAlert.canSubmit(event)))
             return blocked("cancelled")
@@ -159,9 +161,9 @@ class EmergencySms(private val activity: SosHost) {
         val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
             .digest("$event:$phone".toByteArray()).contentToString()
         if (!consumed.add("$event:$recipient") || !consumed.add(fingerprint)) return blocked("duplicate")
-        val attempt = SmsAttempt(event, recipient, sub, parts.size, encodingOf(body), unitsOf(body))
+        val attempt = SmsAttempt(event, recipient, sub, parts.size, encodingOf(body), unitsOf(body), call.argument<Int>("slot") ?: 0)
         attempts[attempt.key] = attempt
-        Handler(Looper.getMainLooper()).postDelayed({ attempt.clear() }, 120000)
+        Handler(Looper.getMainLooper()).postDelayed({ attempts.remove(attempt.key) }, 120000)
         try {
             val sent = attempt.callbacks(activity, "sent")
             val delivery = attempt.callbacks(activity, "delivery")
@@ -192,7 +194,7 @@ class EmergencySms(private val activity: SosHost) {
                     return blocked("blocked")
                 }
             }
-            if (!tile) ShakeAlert.submitted() else Tap.record("native SMS handoff")
+            if (!shortcut) ShakeAlert.submitted() else Tap.record("native SMS handoff")
             routeSms(parts.size, sent, delivery,
                 { manager.sendTextMessage(phone, null, body, sent[0], delivery[0]) },
                 { manager.sendMultipartTextMessage(phone, null, parts, sent, delivery) })

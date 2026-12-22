@@ -89,61 +89,135 @@ void main() {
     return sos;
   }
 
-  for (final allow in [true, false]) {
-    testWidgets('tile protects details and respects visibility gate $allow', (
-      tester,
-    ) async {
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      final calls = <String>[];
-      final raster = binding.raster = Completer<void>();
-      addTearDown(() => binding.raster = null);
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        tileChannel,
-        (call) async {
-          calls.add(call.method);
-          return call.method == 'begin' ? allow : null;
+  for (final trigger in [
+    SosTrigger.quickSettings,
+    SosTrigger.homeScreenWidget,
+  ]) {
+    for (final allow in [true, false]) {
+      testWidgets(
+        '$trigger protects details and respects visibility gate $allow',
+        (tester) async {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          final calls = <String>[];
+          final raster = binding.raster = Completer<void>();
+          addTearDown(() => binding.raster = null);
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            tileChannel,
+            (call) async {
+              calls.add(call.method);
+              return call.method == 'begin' ? allow : null;
+            },
+          );
+          var reads = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SosSheet(
+                  trigger: trigger,
+                  contacts: saved.recipients,
+                  testMode: true,
+                  readSettings: () async {
+                    reads++;
+                    return saved;
+                  },
+                  location: SafetyLocation(provider: provider),
+                  manageContacts: () => fail('restricted route'),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(find.text('3'), findsOneWidget);
+          expect(find.text('Cancel SOS'), findsOneWidget);
+          expect(find.textContaining(first.phone), findsNothing);
+          expect(find.text(first.name), findsNothing);
+          expect(find.textContaining('Settings'), findsNothing);
+          await tester.pump(countdown);
+          expect(calls, isEmpty);
+          raster.complete();
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(calls.where((m) => m == 'begin'), hasLength(1));
+          if (allow) {
+            expect(find.text('2'), findsOneWidget);
+            await tester.tap(find.text('Cancel SOS'));
+          }
+          await tester.pump(countdown);
+          expect(reads, 0);
+          expect(calls, ['begin', 'close']);
+          expect(provider.controller.hasListener, isFalse);
         },
       );
-      var reads = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SosSheet(
-              trigger: SosTrigger.quickSettings,
-              contacts: saved.recipients,
-              testMode: true,
-              readSettings: () async {
-                reads++;
-                return saved;
-              },
-              location: SafetyLocation(provider: provider),
-              manageContacts: () => fail('restricted route'),
-            ),
+    }
+  }
+
+  for (final hasContacts in [false, true]) {
+    testWidgets(
+      'widget requires authorization and contacts (contacts=$hasContacts)',
+      (tester) async {
+        provider.on = false;
+        final sos = SosCoordinator(
+          trigger: SosTrigger.homeScreenWidget,
+          contacts: hasContacts ? saved.recipients : [],
+          testMode: false,
+          authorized: false,
+          location: SafetyLocation(provider: provider),
+          readSettings: () async =>
+              saved.configure(testMode: false, smsAuthorized: false),
+        );
+        addTearDown(sos.dispose);
+        sos.start();
+        await tester.pump(countdown);
+        expect(
+          sos.state,
+          hasContacts ? SosState.disabled : SosState.noContacts,
+        );
+        expect(sos.sms.submitted, isFalse);
+        if (hasContacts) {
+          expect(sos.payload?.trigger, SosTrigger.homeScreenWidget);
+        }
+      },
+    );
+  }
+
+  testWidgets('widget interruption cannot restart on resume', (tester) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final calls = <String>[];
+    binding.raster = Completer<void>()..complete();
+    addTearDown(() => binding.raster = null);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(tileChannel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      return call.method == 'begin' ? true : null;
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SosSheet(
+            trigger: SosTrigger.homeScreenWidget,
+            contacts: saved.recipients,
+            testMode: false,
+            authorized: true,
+            location: SafetyLocation(provider: provider),
+            readSettings: () => fail('interrupted SOS reached authorization'),
+            manageContacts: () {},
           ),
         ),
-      );
-      await tester.pump();
-      expect(find.text('3'), findsOneWidget);
-      expect(find.text('Cancel SOS'), findsOneWidget);
-      expect(find.textContaining(first.phone), findsNothing);
-      expect(find.text(first.name), findsNothing);
-      expect(find.textContaining('Settings'), findsNothing);
-      await tester.pump(countdown);
-      expect(calls, isEmpty);
-      raster.complete();
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      expect(calls.where((m) => m == 'begin'), hasLength(1));
-      if (allow) {
-        expect(find.text('2'), findsOneWidget);
-        await tester.tap(find.text('Cancel SOS'));
-      }
-      await tester.pump(countdown);
-      expect(reads, 0);
-      expect(calls, ['begin', 'close']);
-      expect(provider.controller.hasListener, isFalse);
-    });
-  }
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('2'), findsOneWidget);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(countdown);
+    expect(calls, ['begin', 'close']);
+    expect(provider.controller.hasListener, isFalse);
+  });
 
   testWidgets(
     'one event, concurrent approximate fix, three seconds, one verified payload',

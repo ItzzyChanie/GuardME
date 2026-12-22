@@ -158,6 +158,8 @@ class MainActivity : SosHost() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/tile")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "pinWidget" -> result.success(foreground && hasWindowFocus() && !locked &&
+                        SosWidget.pin(this))
                     "allowed" -> result.success(lockAllowed)
                     "allow" -> result.success(foreground && hasWindowFocus() && !locked &&
                         tilePrefs.edit().putBoolean("allow", call.arguments == true).commit())

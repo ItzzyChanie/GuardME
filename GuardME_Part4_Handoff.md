@@ -1,12 +1,27 @@
 # GuardME Part 4 | Engineering handoff
 
-**21 December 2026 · Android · Physical acceptance on one vivo V2061 running Android 12 (API 31)**
+## v0.5.0 · 22 December 2026 · Android 0.5.0 (3)
 
-**Decision — Continue independent work. Withhold acceptance for unattended protection.** GuardME detected deliberate shakes while visible and while Calculator was open. Three authorized alerts reached both test phones exactly once each. Locked, unplugged standby failed. A user cannot safely rely on GuardME detecting a shake while the phone sleeps.
+The owner accepted Parts 4C.2, 4D, 4E and the Safety Features UI with limitations on the basis of earlier Vivo V2061 Android 12 trials. No additional physical acceptance tests were performed during finalization. The GitHub backup uses main and the annotated [v0.5.0 tag](https://github.com/ItzzyChanie/GuardME/tree/v0.5.0), following v0.4.0 at `75b343abb7a3a287f6f3c77850d10e52e967d735`. Local signing remains unchanged. No public APK release.
 
-**Current baseline** — Part 4 builds on Part 3 commit `6bfc1f1`. Use the v0.4.0 source, tests and reports together. The older reports ZIP is a local historical snapshot. The [Part 4C.1B report](GuardME_Part4C1_Report.md) contains the finalization profiles and supersedes the earlier supervised restrictions.
+- [Widget](GuardME_Part4C2_Report.md) covers launcher pinning, manual placement, resizing and guarded countdowns. Both consenting recipients confirmed one offline SMS each using Last known location.
+- [Analytics](GuardME_Part4D_Report.md) explains the encrypted SQLite event store, native callback updates, production-only count and approved unavailable indicators.
+- [History and UI](GuardME_Part4E_Report.md) records cancellations, an interrupted countdown, receipt confirmation on both phones after one authorized foreground shake, deletion, recovery, filters, and Settings icons and help. The latest shake used location unavailable. Only three approved cancellations were removed.
+- Last verified preferences were Automatic Emergency SMS, Motion Detection, Background Protection and Allow SOS from Lock Screen off. Two contacts remained selected, the compact widget was installed and Test Mode stayed owner-controlled. Older states below are historical.
 
-## Finalization summary
+### Final verification
+
+The Android release APK built successfully. Its SHA-256 is `1E94E20DECD76F8E36156F121F3F7C29C7F709088869623937633300194D9F16`. Package inspection and signature verification confirmed com.example.guardme, version 0.5.0, code 3 and the same certificate as the previous installation. An in-place update succeeded on the Vivo. Android reported build 3 and the existing widget binding afterward. Preferences, contacts and history were left untouched and were not reopened for acceptance testing. Git diff validation passed. Individual event screenshots remain local.
+
+Flutter analysis found no issues and all 122 tests passed, including history snapshots, duplicate and late updates, count recalculation, the 10,000-event dashboard, restricted routes, widget setup and help. Native Kotlin checks passed for 11 detector boundaries, standby timing, Quick Settings launch and authentication, the shared SOS gate, widget requests and SMS receipt handling.
+
+Source review traced widget host checks, visibility, cancellation and authorization to the existing guarded dispatch path. Recording history cannot initiate SMS. Only MainActivity can load or delete history. The receiver updates existing rows on one worker, and the history database is separate from contacts and preferences. No new monitoring service, polling loop or wake lock was introduced. No critical regression was identified. Reviewing the saved screenshots confirmed the existing Home panels, navigation and icon styling. The approved unavailable indicators, live values and two Settings rows are documented in the linked reports.
+
+### Accepted limits
+
+Continuous locked standby shake monitoring remains unreliable on this Vivo due to service interruptions and delayed sensor callbacks. Unlock once after reboot. Launcher compatibility, exact square sizing, widget launch after ordinary process termination, final in-app delivery confirmation for the widget trial, and physical cooldown edge cases remain open. Late carrier callbacks after process termination and locked-screen history privacy were not fully verified on hardware. Other manufacturers, live groups above two and public distribution eligibility for SMS permissions remain unverified. Part 4C.3 is intentionally deferred. Do not begin further phases or authorize more sends from this handoff.
+
+## Historical v0.4.0 finalization
 
 Accept the deliberate SOS paths on the Vivo V2061 with Android 12. The release APK is 0.4.0 (2). See the [finalization evidence](GuardME_Part4C1_Report.md#finalization--v040) for the separate build history and acceptance matrix. F1, F2, F4, F5, F7 and F8 passed. F6 passed with a first-unlock limitation. F3 is deferred for live delivery beyond two phones. A four-recipient automated check passed. One approved shake reached only the selected phone and a separate tile alert reached both phones once each. No automatic retry was observed.
 
@@ -78,12 +93,5 @@ Both comparisons used Automatic Emergency SMS off and no deliberate shake. Neith
 | Flutter controls and confirmation | `lib/features/guardian.dart`, `dashboard.dart`, `more.dart`, `location_settings.dart`, `sms_setting.dart` and `sos/sos_sheet.dart` under the same features directory |
 | Dispatch and formatting | `lib/services/sos_coordinator.dart`, `lib/services/emergency_sms.dart`, `lib/services/link_free_sms.dart` |
 | Regression evidence | 111 Flutter tests, clean Flutter analysis, 11 Kotlin detector cases, native timing, tile request and SOS gate checks passed. See `test/guardian_test.dart`, `test/sos_test.dart`, `test/link_free_sms_test.dart` and `test/native/`. |
-
-## Instructions for the next agent
-
-1. Continue independently authorized work while keeping B4 open. Do not claim continuous locked-screen protection or recommend permanent battery exemptions. Preserve the working foreground and reviewed background flows.
-2. If standby work resumes, first verify timely samples, service survival and accessible cancellation after unplugged standby with automatic SMS off. Check interruption reporting after relaunch. Require fresh owner coordination for each live send. Never auto-retry or send to unapproved recipients or emergency hotlines.
-3. Keep the three-second countdown and encrypted storage. Avoid logging contacts, message bodies or location fixes. Use the physical phone for device acceptance.
-4. Await owner direction before Part 4C.2. Do not assume approval for a widget, another shortcut or further transmissions.
 
 Detailed evidence is in [Part 4A acceptance record](GuardME_Part4A_Report.md) and [Part 4B live trials and battery comparisons](GuardME_Part4B_Report.md).

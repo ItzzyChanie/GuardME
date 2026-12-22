@@ -49,3 +49,24 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Keep individual emergency records and raw device captures local.
+/docs/part4de/*
+!/docs/part4de/before-home.png
+!/docs/part4de/before-alerts.png
+!/docs/part4de/before-settings.png
+!/docs/part4de/before-features.png
+!/docs/part4de/after-home.png
+!/docs/part4de/after-alerts.png
+!/docs/part4de/after-settings.png
+!/docs/part4de/after-features.png
+!/docs/part4de/lock-help.png
+!/docs/part4de/lock-end.png
+!/docs/part4de/widget-help.png
+!/docs/part4de/widget-end.png
+!/docs/part4de/lock-confirm.png
+!/docs/part4de/empty-history.png
+!/docs/part4de/date-filter.png
+!/docs/part4de/cleared.png
+!/docs/part4de/cleared-alerts.png
+!/docs/part4de/restored-home.png

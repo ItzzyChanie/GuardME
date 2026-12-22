@@ -45,7 +45,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
       widget.trigger == SosTrigger.shake && !widget.testMode && kReleaseMode;
   Animation<double>? _entrance;
   bool starting = false;
-  bool get tile => widget.trigger == SosTrigger.quickSettings;
+  bool get shortcut => isSosShortcut(widget.trigger);
   bool get _guardedSheet =>
       _liveShake || (kReleaseMode && widget.trigger == SosTrigger.manual);
   Timer? _exit;
@@ -128,7 +128,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
       readSettings: widget.readSettings,
       location: widget.location,
     );
-    if (tile) {
+    if (shortcut) {
       sos.addListener(_tileStatus);
       WidgetsBinding.instance.addPostFrameCallback((_) => _beginTile());
     } else if (_guardedSheet) {
@@ -158,7 +158,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (tile) {
+    if (shortcut) {
       if (state == AppLifecycleState.resumed) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _beginTile());
         WidgetsBinding.instance.scheduleFrame();
@@ -178,7 +178,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
   }
 
   void _close() {
-    if (tile) {
+    if (shortcut) {
       if (_closing) return;
       _closing = true;
       final cancelling =
@@ -250,6 +250,13 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
       SosState.unknown => 'Transmission unconfirmed',
       SosState.simulated => 'Test complete. No SMS sent.',
       SosState.cancelled => 'Cancelled',
+      SosState.disabled when widget.trigger == SosTrigger.homeScreenWidget =>
+        'Automatic Emergency SMS is off.',
+      SosState.noContacts when widget.trigger == SosTrigger.homeScreenWidget =>
+        'Select a trusted contact in GuardME.',
+      SosState.failed when widget.trigger == SosTrigger.homeScreenWidget =>
+        smsReasons[sos.sms.outcomes.firstOrNull?.issue] ??
+            'Check SMS settings in GuardME.',
       _ => 'SOS unavailable. Unlock and check GuardME.',
     };
     return SafeArea(
@@ -305,16 +312,16 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !tile,
+    canPop: !shortcut,
     onPopInvokedWithResult: (popped, _) {
-      if (tile) return _close();
+      if (shortcut) return _close();
       if (popped) sos.cancel();
     },
     child: ListenableBuilder(
       listenable: sos,
       builder: (context, _) {
         final theme = Theme.of(context);
-        if (tile) return _restricted(theme);
+        if (shortcut) return _restricted(theme);
         final pending = _guardedSheet && sos.state == SosState.idle;
         final countdown = sos.state == SosState.countdown || pending;
         final issue = sos.fix?.issue;
@@ -346,7 +353,8 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                       : switch (widget.trigger) {
                           SosTrigger.manual => 'Preparing SOS',
                           SosTrigger.shake => 'Shake detected',
-                          SosTrigger.quickSettings => 'GuardME SOS',
+                          SosTrigger.quickSettings ||
+                          SosTrigger.homeScreenWidget => 'GuardME SOS',
                           SosTrigger.voice => 'Voice alert detected',
                           SosTrigger.impact => 'Fall or impact detected',
                         },

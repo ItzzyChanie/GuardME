@@ -139,6 +139,14 @@ class SosTile : TileService() {
 }
 
 abstract class SosHost : FlutterActivity() {
+    private var history: MethodChannel? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        history?.let { EmergencyHistory.detach(it) }
+        history = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     protected val sms by lazy { EmergencySms(this) }
     protected val tilePrefs get() = preferences
     protected val locked get() = lockedNow
@@ -159,6 +167,7 @@ abstract class SosHost : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        history = MethodChannel(messenger, "guardme/history").also { EmergencyHistory.attach(this, it) }
         MethodChannel(messenger, "guardme/location_clock").setMethodCallHandler { call, result ->
             if (call.method != "sample") result.notImplemented()
             else result.success(mapOf(
@@ -190,16 +199,19 @@ open class TileConfirmation : SosHost() {
     }
     private val handler = Handler(Looper.getMainLooper())
 
-    override fun getDartEntrypointFunctionName() = "tileMain"
+    override fun getDartEntrypointFunctionName() =
+        if (this is WidgetConfirmation) "widgetMain" else "tileMain"
     override fun shouldHandleDeeplinking() = false
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         val tap = intent.getStringExtra("tap")
         val direct = this is LockedTileConfirmation
-        valid = savedInstanceState == null && !Tap.active &&
+        valid = if (this is WidgetConfirmation) {
+            acceptsTap(savedInstanceState != null) && !sosBlocked()
+        } else savedInstanceState == null && !Tap.active &&
             Tap.request.consume(tap, direct, locked, optedIn, SystemClock.elapsedRealtime())
-        Tap.record("created valid=$valid locked=$locked restored=${savedInstanceState != null}")
+        Tap.record("${javaClass.simpleName} created valid=$valid locked=$locked restored=${savedInstanceState != null}")
         aboveLock = valid && direct
         if (valid) {
             Tap.active = true
@@ -210,6 +222,12 @@ open class TileConfirmation : SosHost() {
             else window.addFlags(LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
         super.onCreate(savedInstanceState)
+        if (!valid && this is WidgetConfirmation) {
+            // A competing alert or cooldown already produced its own feedback.
+            if (!acceptsTap(savedInstanceState != null)) notice()
+            finishAndRemoveTask()
+            return
+        }
         if (!valid || (locked && !aboveLock)) return abort()
         handler.postDelayed({ if (started == null) abort() }, 12000)
     }
@@ -273,6 +291,7 @@ open class TileConfirmation : SosHost() {
 
     fun canSubmit(event: String): Boolean {
         val start = started ?: return false
+        if (this is WidgetConfirmation && !acceptsTap(false)) return false
         if (!visible() || SystemClock.elapsedRealtime() - start !in 3000L..30000L) return false
         if (bound == null) bound = event
         return bound == event

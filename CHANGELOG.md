@@ -1,5 +1,17 @@
 # GuardME changelog
 
+## v0.5.0 — 22 December 2026 · Android build 3
+
+- Added a resizable Android home-screen SOS widget and setup guidance with optional launcher pinning.
+- Routed unlocked widget taps through the existing guarded countdown, cancellation, SMS and location workflow. One approved offline trial reached both selected phones once each using cached location. The [widget report](GuardME_Part4C2_Report.md) records launcher and acceptance limitations.
+- Added encrypted local emergency history for manual, shake, Quick Settings and home-screen widget SOS, including late SMS reports.
+- Connected Alerts Sent and Recent Alerts to retained events. Marked unsupported danger and arrival metrics unavailable.
+- Added View All, method and date filters, details and confirmed history deletion.
+- Restored matching Safety Features icons and added scrollable lock-screen and widget help.
+- Alerts Sent counts each retained production event once after at least one successful SMS send. Recipient delivery is reported separately.
+- The owner accepted prior physical evidence with the [documented limitations](GuardME_Part4_Handoff.md). No physical tests were repeated for finalization. Persistent Notification SOS (Part 4C.3) remains deferred.
+- Continuous shake detection during locked, unplugged standby remains unreliable on the tested Vivo.
+
 ## v0.4.0 — 21 December 2026
 
 ### Added

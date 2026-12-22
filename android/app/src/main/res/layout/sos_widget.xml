@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sos_button" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:gravity="center"
+    android:orientation="horizontal" android:background="@drawable/sos_background"
+    android:contentDescription="GuardME SOS. Start three-second countdown.">
+    <ImageView android:layout_width="28dp" android:layout_height="28dp"
+        android:src="@drawable/sos_shield" android:layout_marginEnd="5dp"/>
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="SOS" android:textColor="#FFFFFF" android:textStyle="bold"
+        android:maxLines="1" android:textSize="22sp"/>
+</LinearLayout>

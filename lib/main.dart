@@ -18,14 +18,19 @@ void main() => runApp(const MainApp());
 
 // Separate engine with no dashboard, settings, or deep-link routes.
 @pragma('vm:entry-point')
-Future<void> tileMain() async {
+Future<void> tileMain() => _shortcutMain(SosTrigger.quickSettings);
+
+@pragma('vm:entry-point')
+Future<void> widgetMain() => _shortcutMain(SosTrigger.homeScreenWidget);
+
+Future<void> _shortcutMain(SosTrigger trigger) async {
   WidgetsFlutterBinding.ensureInitialized();
   const storage = SafetyStorage();
   Widget body;
   try {
     final settings = await storage.read().timeout(const Duration(seconds: 5));
     body = SosSheet(
-      trigger: SosTrigger.quickSettings,
+      trigger: trigger,
       contacts: settings.recipients,
       testMode: settings.testMode,
       authorized: settings.smsAuthorized,

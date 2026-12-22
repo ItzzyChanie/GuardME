@@ -241,14 +241,137 @@ class _TileSettingsState extends State<_TileSettings> {
       ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('Allow SOS from Lock Screen'),
-        subtitle: Text(
-          allowed == true
-              ? 'Android may still require unlocking. If the countdown does not appear, turn this off to request unlock first.'
-              : 'Unlock first. After authentication, look for the three-second countdown.',
+        secondary: tileIcon(Icons.lock_outline, color: blue),
+        title: const Text('Allow SOS from Lock Screen', style: labelStyle),
+        subtitle: const Text(
+          'Activate emergency SOS without unlocking your phone on supported devices.',
+          style: bodyStyle,
         ),
         value: allowed ?? false,
         onChanged: busy || allowed == null ? null : change,
+      ),
+      _help(context, lock: true),
+    ],
+  );
+}
+
+Widget _help(BuildContext context, {required bool lock}) => Align(
+  alignment: Alignment.centerLeft,
+  child: Padding(
+    padding: const EdgeInsets.only(left: 44),
+    child: TextButton(
+      onPressed: () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          icon: Icon(
+            lock ? Icons.lock_outline : Icons.widgets_outlined,
+            color: lock ? blue : violet,
+          ),
+          title: Text(
+            lock ? 'Lock-Screen SOS' : 'Home-Screen SOS Widget',
+            style: titleStyle,
+          ),
+          content: Text(
+            lock
+                ? '''GuardME allows you to activate emergency SOS through the Quick Settings tile while your phone is securely locked.
+
+How it works:
+
+1. Wake your phone without unlocking it.
+2. Open the Quick Settings panel.
+3. Tap the GuardME SOS tile.
+4. The three-second emergency countdown appears without authentication on supported devices when this setting is enabled.
+5. Cancel the countdown if you do not need assistance. Otherwise, GuardME sends the emergency SMS to your selected trusted contacts if emergency messaging is authorized.
+
+Important information:
+
+• Your existing PIN, password or fingerprint security remains intact.
+• Your phone remains securely locked.
+• Anyone holding your locked phone may activate SOS when this setting is enabled.
+• Some devices may still require authentication.
+• Emergency SMS requires prior authorization and available cellular SMS service.
+• Disabling this setting requires authentication before the SOS confirmation workflow.'''
+                : '''The GuardME SOS widget provides quick emergency access without manually opening the application.
+
+How it works:
+
+1. Tap Add SOS Widget.
+2. Follow the launcher confirmation or manual placement instructions.
+3. Place the GuardME SOS widget on your home screen.
+4. Tap the widget to open the three-second SOS countdown.
+5. Cancel the countdown or allow authorized emergency messaging to proceed.
+
+Important information:
+
+• The widget works independently of Motion Detection and Background Protection.
+• It does not require continuous accelerometer monitoring.
+• GuardME can be launched directly from the widget under supported Android conditions.
+• Internet access is not required for cellular SMS transmission.
+• Widget availability and placement depend on the device's launcher.
+• Emergency SMS still requires authorization, eligible selected contacts and available cellular SMS service.''',
+            style: bodyStyle,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Got it'),
+            ),
+          ],
+        ),
+      ),
+      child: const Text('See how it works'),
+    ),
+  ),
+);
+
+class SosWidgetSettings extends StatelessWidget {
+  const SosWidgetSettings({super.key});
+
+  Future<void> _add(BuildContext context) async {
+    try {
+      if (await tileChannel.invokeMethod<bool>('pinWidget') == true) return;
+    } catch (_) {
+      // Launchers without a pin request handler still support manual placement.
+    }
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add GuardME SOS manually'),
+        content: const Text(
+          '1. Go to your home screen.\n\n'
+          '2. Touch and hold an empty space, then choose Widgets.\n\n'
+          '3. Find GuardME SOS and drag it into place.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: tileIcon(Icons.widgets_outlined, color: violet),
+        title: const Text('Home-Screen SOS Widget', style: labelStyle),
+        subtitle: const Text(
+          "Access emergency SOS directly from your phone's home screen.",
+          style: bodyStyle,
+        ),
+      ),
+      _help(context, lock: false),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.widgets_outlined),
+        label: const Text('Add SOS Widget'),
+        onPressed: () => _add(context),
       ),
     ],
   );
@@ -327,6 +450,8 @@ class SettingsPreview extends StatelessWidget {
               const GuardianPanel(settings: true),
               const Divider(),
               const _TileSettings(),
+              const Divider(),
+              const SosWidgetSettings(),
             ]),
             group('CONFIGURATION', Icons.tune),
             panel([

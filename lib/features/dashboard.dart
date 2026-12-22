@@ -1,8 +1,12 @@
 import 'guardian.dart';
+import '../services/history.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../ui.dart';
 import '../services/safety_location.dart' show profileD3;
+
+part 'history_view.dart';
 
 class Dashboard extends StatelessWidget {
   const Dashboard({
@@ -85,80 +89,96 @@ class Dashboard extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        section('Safety Analytics', action: badge('Preview')),
-        const SizedBox(height: 16),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final item in [
-                (Icons.report_outlined, red, '8', 'Danger Reported'),
-                (Icons.check_circle_outline, green, '24', 'Safe Arrivals'),
-                (Icons.send_outlined, violet, '3', 'Alerts Sent'),
-              ])
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: panel([
-                      Icon(item.$1, color: item.$2, size: 19),
-                      const SizedBox(height: 5),
-                      Text(
-                        item.$3,
-                        style: titleStyle,
-                        textAlign: TextAlign.center,
-                      ),
-                      Text(
-                        item.$4,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          height: 1.5,
-                          color: muted,
+        ListenableBuilder(
+          listenable: History.instance,
+          builder: (context, _) {
+            final history = History.instance;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                section('Safety Analytics', action: badge('Limited')),
+                const SizedBox(height: 16),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final item in [
+                        (
+                          Icons.report_outlined,
+                          red,
+                          '—',
+                          'Danger Reported',
+                          'Danger reports cannot be submitted yet.',
                         ),
-                      ),
-                    ], padding: 12),
+                        (
+                          Icons.check_circle_outline,
+                          green,
+                          '—',
+                          'Safe Arrivals',
+                          'Safe arrivals are not tracked yet.',
+                        ),
+                        (
+                          Icons.send_outlined,
+                          violet,
+                          history.available ? history.sent.toString() : '—',
+                          'Alerts Sent',
+                          'Production alerts with at least one successful SMS send. Delivery is tracked separately.',
+                        ),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Tooltip(
+                              message: item.$5,
+                              child: panel([
+                                Icon(item.$1, color: item.$2, size: 19),
+                                const SizedBox(height: 5),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    item.$3,
+                                    style: titleStyle,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                                Text(
+                                  item.$4,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    height: 1.5,
+                                    color: muted,
+                                  ),
+                                ),
+                              ], padding: 12),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 32),
-        section(
-          'Recent Alerts',
-          action: TextButton(
-            onPressed: () => preview(context, 'Alerts'),
-            child: const Text('View All'),
-          ),
-        ),
-        for (final alert in [
-          (
-            Icons.warning_amber,
-            red,
-            'Suspicious Activity Nearby',
-            '2 hours ago • Broadway St.',
-          ),
-          (Icons.info_outline, blue, 'Safe Arrival: Mom', '4 hours ago • Home'),
-        ])
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: panel([
-              Row(
-                children: [
-                  tileIcon(alert.$1, color: alert.$2, radius: 30),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(alert.$3, style: labelStyle),
-                        Text('Sample · ${alert.$4}', style: bodyStyle),
-                      ],
+                const SizedBox(height: 32),
+                section(
+                  'Recent Alerts',
+                  action: TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const EmergencyHistoryPage(),
+                      ),
                     ),
+                    child: const Text('View All'),
                   ),
-                ],
-              ),
-            ]),
-          ),
+                ),
+                if (!history.available || history.events.isEmpty)
+                  _empty(history)
+                else
+                  for (final event in history.events.take(2))
+                    _alert(context, event),
+              ],
+            );
+          },
+        ),
         const SizedBox(height: 28),
         section('Nearby Emergency Establishments'),
         const SizedBox(height: 14),
