@@ -104,13 +104,6 @@ class Dashboard extends StatelessWidget {
                     children: [
                       for (final item in [
                         (
-                          Icons.report_outlined,
-                          red,
-                          '—',
-                          'Danger Reported',
-                          'Danger reports cannot be submitted yet.',
-                        ),
-                        (
                           Icons.check_circle_outline,
                           green,
                           '—',
@@ -180,41 +173,6 @@ class Dashboard extends StatelessWidget {
           },
         ),
         const SizedBox(height: 28),
-        section('Nearby Emergency Establishments'),
-        const SizedBox(height: 14),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final place in [
-                ('police', 'Downtown Police Station', '0.4'),
-                ('hospital', 'St. Jude Medical Center', '1.2'),
-              ])
-                Container(
-                  width: 280,
-                  margin: const EdgeInsets.only(right: 16),
-                  child: panel([
-                    photo(place.$1, height: 100),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: Text(place.$2, style: labelStyle)),
-                        badge('Sample', color: green),
-                      ],
-                    ),
-                    Text('${place.$3} miles away', style: bodyStyle),
-                    const SizedBox(height: 8),
-                    FilledButton.icon(
-                      onPressed: () => preview(context, 'Navigation'),
-                      icon: const Icon(Icons.navigation_outlined, size: 18),
-                      label: const Text('Navigate'),
-                    ),
-                  ], padding: 12),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 22),
         InkWell(
           onTap: tips,
           child: panel(

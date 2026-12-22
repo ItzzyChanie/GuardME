@@ -70,3 +70,5 @@ app.*.map.json
 !/docs/part4de/cleared.png
 !/docs/part4de/cleared-alerts.png
 !/docs/part4de/restored-home.png
+# Local map configuration
+/guardme.local.json

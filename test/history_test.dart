@@ -130,8 +130,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.report_outlined), findsNothing);
+      expect(find.text('Danger Reported'), findsNothing);
+      expect(find.text('Safe Arrivals'), findsOneWidget);
+      expect(find.text('Alerts Sent'), findsOneWidget);
       for (final icon in [
-        Icons.report_outlined,
         Icons.check_circle_outline,
         Icons.send_outlined,
         Icons.info_outline,

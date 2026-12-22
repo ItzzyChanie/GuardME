@@ -1,5 +1,7 @@
 # GuardME Part 4 | Engineering handoff
 
+For the accepted interactive map, see the [Part 5B engineering handoff](GuardME_Part5B_Handoff.md).
+
 ## v0.5.0 · 22 December 2026 · Android 0.5.0 (3)
 
 The owner accepted Parts 4C.2, 4D, 4E and the Safety Features UI with limitations on the basis of earlier Vivo V2061 Android 12 trials. No additional physical acceptance tests were performed during finalization. The GitHub backup uses main and the annotated [v0.5.0 tag](https://github.com/ItzzyChanie/GuardME/tree/v0.5.0), following v0.4.0 at `75b343abb7a3a287f6f3c77850d10e52e967d735`. Local signing remains unchanged. No public APK release.

@@ -113,10 +113,9 @@ void main() {
     }
 
     await tap('Map');
-    await tap('Report Danger');
-    await tap('Poor Lighting');
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    expect(find.text('Report Danger'), findsNothing);
+    expect(find.text('Search destination'), findsOneWidget);
+    expect(find.byIcon(Icons.mic_none), findsNothing);
     await tap('Tips');
     expect(find.text('Safety Guides'), findsOneWidget);
     await tap('More');

@@ -1,360 +1,606 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../services/map_client.dart';
+import '../services/map_diagnostics.dart';
+import '../services/safety_location.dart';
 import '../ui.dart';
 
-class MapPreview extends StatelessWidget {
-  const MapPreview({super.key});
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) => SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: box.maxHeight),
-        child: Stack(
-          children: [
-            Positioned.fill(child: photo('map', radius: 0)),
-            Positioned.fill(
-              child: ColoredBox(color: Colors.white.withValues(alpha: .32)),
-            ),
-            const Positioned.fill(child: CustomPaint(painter: _RouteLine())),
-            const Positioned.fill(
-              child: Align(
-                alignment: Alignment(-.1, -.36),
-                child: CircleAvatar(radius: 18, backgroundColor: blue),
-              ),
-            ),
-            for (final marker in [
-              (Alignment(.22, -.1), Icons.local_hospital, blue),
-              (Alignment(-.55, .25), Icons.warning, red),
-              (Alignment(.55, .05), Icons.report, red),
-            ])
-              Positioned.fill(
-                child: Align(
-                  alignment: marker.$1,
-                  child: CircleAvatar(
-                    radius: 18,
-                    backgroundColor: marker.$3,
-                    child: Icon(marker.$2, color: Colors.white, size: 18),
-                  ),
-                ),
-              ),
-            ConstrainedBox(
-              constraints: BoxConstraints(minHeight: box.maxHeight),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    panel(
-                      [
-                        ListTile(
-                          leading: const Icon(Icons.search),
-                          title: const Text(
-                            'Search destination…',
-                            style: bodyStyle,
-                          ),
-                          trailing: const Icon(Icons.mic_none),
-                          onTap: () => preview(context, 'Destination search'),
-                        ),
-                      ],
-                      padding: 2,
-                      radius: 14,
-                    ),
-                    const SizedBox(height: 195),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: () =>
-                              openPage(context, const ReportPreview()),
-                          style: FilledButton.styleFrom(backgroundColor: red),
-                          icon: const Icon(Icons.warning_amber),
-                          label: const Text('Report Danger'),
-                        ),
-                        const SizedBox(height: 30),
-                        panel([
-                          const Text(
-                            'CURRENT AREA SAFETY · SAMPLE MAP',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          section(
-                            'Safe Environment',
-                            action: badge('8.4', color: green),
-                          ),
-                          const SizedBox(height: 12),
-                          const LinearProgressIndicator(
-                            value: .84,
-                            color: green,
-                          ),
-                          const Divider(height: 32),
-                          Row(
-                            children: [
-                              tileIcon(Icons.local_police_outlined),
-                              const SizedBox(width: 8),
-                              const Expanded(
-                                child: Text(
-                                  'NEAREST SAFETY\n450m • QC Police',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                              Flexible(
-                                child: FilledButton(
-                                  onPressed: () =>
-                                      preview(context, 'Safe routes'),
-                                  child: const Text(
-                                    'Go to Safe Point',
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ], padding: 16),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+// Keep fast typing responsive. If the user is entering one character at a
+// time with longer gaps, avoid sending a prefix before every next keystroke.
+Duration suggestionDelay(int editGapMs) =>
+    Duration(milliseconds: editGapMs >= 160 && editGapMs <= 370 ? 380 : 220);
+
+// Defer pruning until after the camera update. Immediate pruning can use
+// the preceding zoom's bounds when a cached image resolves synchronously.
+const mapTileDisplay = TileDisplay.fadeIn(
+  duration: Duration(milliseconds: 32),
+  startOpacity: .95,
+);
+
+// A 512px tile covers the footprint of four 256px tiles at the next zoom.
+bool isTileVisible(MapCamera camera, TileCoordinates tile) {
+  if (tile.z != camera.zoom.round()) return false;
+  final side =
+      tileDimension * camera.getZoomScale(camera.zoom, tile.z.toDouble());
+  final world = side * (1 << (tile.z - 1));
+  final view = camera.pixelBounds;
+  final x = (tile.x + .5) * side;
+  final nearestX = x + ((view.center.dx - x) / world).round() * world;
+  return view.overlaps(
+    Rect.fromCenter(
+      center: Offset(nearestX, (tile.y + .5) * side),
+      width: side,
+      height: side,
     ),
   );
 }
 
-class _RouteLine extends CustomPainter {
-  const _RouteLine();
+class MapPreview extends StatefulWidget {
+  const MapPreview({
+    super.key,
+    this.client,
+    this.provider = const LocationProvider(),
+  });
+  final MapClient? client;
+  final LocationProvider provider;
   @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    final path = Path()
-      ..moveTo(.36 * w, .7 * h)
-      ..cubicTo(.46 * w, .57 * h, .6 * w, .55 * h, .6 * w, .45 * h);
-    final paint = Paint()
-      ..color = green
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-    for (final metric in path.computeMetrics()) {
-      for (double start = 0; start < metric.length; start += 16) {
-        canvas.drawPath(metric.extractPath(start, start + 7), paint);
+  State<MapPreview> createState() => _MapPreviewState();
+}
+
+class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
+  final map = MapController();
+  final input = TextEditingController();
+  final _searchVersion = ValueNotifier(0);
+  final _editClock = Stopwatch();
+  final focus = FocusNode();
+  late final client = widget.client ?? MapClient(mapKey);
+  late final tiles = NetworkTileProvider(
+    httpClient: client,
+    cachingProvider: mapDiagnostics ? MeasuredTileCache() : null,
+    attemptDecodeOfHttpErrorResponses: false,
+  );
+  SafetyLocation? lookup;
+  LocationResult? fix;
+  Destination? selected;
+  List<Destination> suggestions = [];
+  Timer? debounce, expiry;
+  String? searchMessage, tileError;
+  final failedTiles = Map<TileImage, String>.identity();
+  int revision = 0, movement = 0, reload = 0;
+  bool locating = false, searching = false;
+
+  void updateTileWarning() {
+    if (!mounted) return;
+    String? message;
+    for (final entry in failedTiles.entries) {
+      if (isTileVisible(map.camera, entry.key.coordinates)) {
+        message = entry.value;
+        break;
       }
+    }
+    if (tileError != message) setState(() => tileError = message);
+  }
+
+  void tileFailed(TileImage tile, Object error, StackTrace? stack) {
+    if (!mounted || failedTiles.containsKey(tile)) return;
+    failedTiles[tile] = error is MapFailure
+        ? error.message
+        : 'Map incomplete. Check your connection.';
+    scheduleMicrotask(updateTileWarning);
+    tile.cancelLoading.future.then((_) {
+      failedTiles.remove(tile);
+      updateTileWarning();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) locate();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      client.cancelSearch();
+      lookup?.cancel();
+      debounce?.cancel();
+      expiry?.cancel();
+      revision++;
+      setState(() {
+        fix = null;
+        searching = false;
+        suggestions = [];
+        searchMessage = null;
+      });
     }
   }
 
   @override
-  bool shouldRepaint(_RouteLine oldDelegate) => false;
-}
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    lookup?.cancel();
+    debounce?.cancel();
+    expiry?.cancel();
+    client.close();
+    input.dispose();
+    _searchVersion.dispose();
+    focus.dispose();
+    map.dispose();
+    super.dispose();
+  }
 
-class ReportPreview extends StatefulWidget {
-  const ReportPreview({super.key});
-  @override
-  State<ReportPreview> createState() => _ReportPreviewState();
-}
+  Future<void> locate({bool prompt = false}) async {
+    if (locating) return;
+    final start = movement;
+    setState(() => locating = true);
+    try {
+      if (prompt &&
+          await widget.provider.permission() == LocationPermission.denied) {
+        if (!mounted) return;
+        final access = await Geolocator.requestPermission();
+        if (access == LocationPermission.deniedForever) {
+          if (mounted) {
+            setState(
+              () => fix = const LocationResult.missing(LocationIssue.blocked),
+            );
+          }
+          return;
+        }
+      }
+      if (!mounted) return;
+      final request = SafetyLocation(
+        provider: widget.provider,
+        budget: const Duration(seconds: 12),
+        maxAge: const Duration(seconds: 30),
+      );
+      lookup = request;
+      final result = await request.get();
+      if (!mounted) return;
+      expiry?.cancel();
+      setState(() => fix = result);
+      final p = result.position;
+      if (p != null) {
+        if (start == movement) {
+          map.move(LatLng(p.latitude, p.longitude), p.accuracy > 500 ? 12 : 16);
+        }
+        expiry = Timer(const Duration(minutes: 2) - result.age, () {
+          if (mounted) setState(() => fix = null);
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => fix = const LocationResult.missing(LocationIssue.unavailable),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => locating = false);
+    }
+  }
 
-class _ReportPreviewState extends State<ReportPreview> {
-  String category = 'Harassment';
-  double severity = 1;
-  bool anonymous = false;
-  bool evidence = true;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text(
-        'Report Danger',
-        style: TextStyle(color: blue, fontWeight: FontWeight.bold),
-      ),
-      actions: [
-        photo('profile', size: 38, radius: 30),
-        const SizedBox(width: 16),
+  void dismiss() {
+    client.cancelSearch();
+    debounce?.cancel();
+    revision++;
+    focus.unfocus();
+    searching = false;
+    suggestions = [];
+    searchMessage = null;
+    _searchVersion.value++;
+  }
+
+  void changed(String raw, {bool immediate = false}) {
+    final delay = suggestionDelay(_editClock.elapsedMilliseconds);
+    _editClock
+      ..reset()
+      ..start();
+    client.cancelSearch();
+    debounce?.cancel();
+    final id = ++revision;
+    final query = raw.trim();
+    final center = map.camera.center;
+    final cached = client.suggestions.lookup(query, center);
+    if (selected != null) setState(() => selected = null);
+    suggestions = cached.places;
+    searching = query.length >= 3 && !cached.exact;
+    searchMessage = searching && suggestions.isEmpty ? 'Searching…' : null;
+    _searchVersion.value++;
+    if (!searching) return;
+    debounce = Timer(immediate ? Duration.zero : delay, () async {
+      try {
+        final results = await client.search(query, center);
+        if (!mounted || revision != id) return;
+        searching = false;
+        suggestions = results;
+        searchMessage = results.isEmpty
+            ? 'No matches in the Philippines.'
+            : null;
+        _searchVersion.value++;
+      } catch (error) {
+        if (mounted && revision == id) {
+          searching = false;
+          searchMessage = error is MapFailure
+              ? error.message
+              : 'Search unavailable. Tap to retry.';
+          _searchVersion.value++;
+        }
+      }
+    });
+  }
+
+  void select(Destination place) {
+    dismiss();
+    movement++;
+    input.text = place.label;
+    setState(() => selected = place);
+    map.move(place.point, 16);
+  }
+
+  Widget searchBox(double height) => Material(
+    color: Colors.white,
+    elevation: 3,
+    shadowColor: Colors.black26,
+    borderRadius: BorderRadius.circular(16),
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: input,
+          focusNode: focus,
+          enabled: client.key.isNotEmpty,
+          onChanged: changed,
+          textInputAction: TextInputAction.search,
+          onSubmitted: (text) {
+            if (selected == null &&
+                (!searching || (debounce?.isActive ?? false))) {
+              changed(text, immediate: true);
+            }
+          },
+          onTap: () {
+            if (selected != null) {
+              input.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: input.text.length,
+              );
+            } else if (!searching && input.text.isNotEmpty) {
+              changed(input.text, immediate: true);
+            }
+          },
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: Colors.white,
+            border: InputBorder.none,
+            hintText: 'Search destination',
+            hintStyle: bodyStyle,
+            prefixIcon: const Icon(Icons.search, color: blue),
+            suffixIcon: input.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear destination',
+                    icon: const Icon(Icons.close),
+                    onPressed: () {
+                      input.clear();
+                      changed('');
+                      dismiss();
+                    },
+                  ),
+          ),
+        ),
+        if (searchMessage != null || suggestions.isNotEmpty)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height),
+            child: ListView(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              children: [
+                if (searchMessage != null)
+                  InkWell(
+                    onTap: searching
+                        ? null
+                        : () => changed(input.text, immediate: true),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(searchMessage!, style: bodyStyle),
+                    ),
+                  ),
+                for (final place in suggestions)
+                  ListTile(
+                    leading: const Icon(Icons.place_outlined, color: blue),
+                    title: Text(
+                      place.label,
+                      style: labelStyle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => select(place),
+                  ),
+              ],
+            ),
+          ),
       ],
     ),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
+  );
+
+  Widget control(String label, IconData icon, VoidCallback action) =>
+      IconButton(
+        tooltip: label,
+        icon: Icon(icon, color: blue),
+        onPressed: action,
+        style: IconButton.styleFrom(
+          backgroundColor: Colors.white,
+          elevation: 2,
+          shadowColor: Colors.black26,
+        ),
+      );
+
+  void zoom(int delta) {
+    movement++;
+    map.move(map.camera.center, map.camera.zoom + delta);
+  }
+
+  Widget sheet() {
+    final p = fix?.position;
+    final status = locating
+        ? 'Finding your location…'
+        : p != null
+        ? 'Last fix ±${p.accuracy.ceil()} m · Tap recenter to refresh'
+        : fix?.detail ?? 'Tap recenter for your location.';
+    return panel([
+      if (client.key.isEmpty)
+        const Text(
+          'Map setup required · Geoapify key missing',
+          style: labelStyle,
+        ),
+      if (tileError != null)
+        Row(
+          children: [
+            Expanded(child: Text(tileError!, style: bodyStyle)),
+            TextButton(
+              onPressed: () => setState(() {
+                failedTiles.clear();
+                tileError = null;
+                reload++;
+              }),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      Row(
         children: [
-          panel([
-            const Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.warning, color: red),
-                SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    'Safety First\nIf you are in immediate danger, please contact emergency services directly before filing this report.',
-                    style: TextStyle(color: Color(0xff820f12)),
-                  ),
-                ),
-              ],
+          const Icon(Icons.my_location, color: blue, size: 17),
+          const SizedBox(width: 8),
+          Expanded(child: Text(status, style: bodyStyle)),
+          if (fix?.issue == LocationIssue.disabled ||
+              fix?.issue == LocationIssue.blocked)
+            TextButton(
+              onPressed: () async {
+                try {
+                  if (fix?.issue == LocationIssue.disabled) {
+                    await Geolocator.openLocationSettings();
+                  } else {
+                    await Geolocator.openAppSettings();
+                  }
+                } catch (_) {
+                  if (mounted) notice('Open Android location settings.');
+                }
+              },
+              child: const Text('Settings'),
             ),
-          ], color: const Color(0xffffdad6)),
-          const SizedBox(height: 24),
-          panel([
-            const Text('Location of Incident', style: labelStyle),
-            const SizedBox(height: 8),
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                photo('incident', height: 160),
-                const Icon(Icons.location_pin, color: red, size: 42),
-                Positioned(
-                  right: 10,
-                  bottom: 8,
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => preview(context, 'Recenter'),
-                    icon: const Icon(Icons.my_location),
-                    label: const Text('Recenter'),
-                  ),
-                ),
-              ],
+        ],
+      ),
+      const Divider(height: 16),
+      const Text('Environmental score unavailable', style: labelStyle),
+      const Text('No area assessment yet.', style: bodyStyle),
+    ], padding: 14);
+  }
+
+  void notice(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Widget credits() => ColoredBox(
+    color: Colors.white,
+    child: Center(
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        children: [
+          for (final item in const [
+            ('Powered by Geoapify', 'https://www.geoapify.com/'),
+            ('© OpenMapTiles', 'https://openmaptiles.org/'),
+            (
+              '© OpenStreetMap contributors',
+              'https://www.openstreetmap.org/copyright',
             ),
-            const SizedBox(height: 12),
-            panel(
-              [
-                const Text(
-                  'Rizal Avenue, Santa Cruz, Manila, Philippines',
-                  style: bodyStyle,
-                ),
-              ],
-              padding: 12,
-              color: soft,
-            ),
-          ]),
-          const SizedBox(height: 24),
-          const Text('Type of Danger', style: labelStyle),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final name in [
-                'Suspicious Activity',
-                'Harassment',
-                'Poor Lighting',
-                'Theft/Robbery',
-                'Vandalism',
-                'Other',
-              ])
-                ChoiceChip(
-                  label: Text(name),
-                  showCheckmark: false,
-                  selected: category == name,
-                  selectedColor: blue,
-                  labelStyle: TextStyle(
-                    color: category == name ? Colors.white : ink,
-                  ),
-                  shape: const StadiumBorder(),
-                  onSelected: (_) => setState(() => category = name),
-                ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          panel([
-            Row(
-              children: [
-                const Expanded(
-                  child: Text('Severity Level', style: labelStyle),
-                ),
-                badge(
-                  ['LOW', 'MEDIUM', 'HIGH'][severity.round()],
-                  color: violet,
-                ),
-              ],
-            ),
-            Slider(
-              value: severity,
-              max: 2,
-              divisions: 2,
-              activeColor: red,
-              onChanged: (v) => setState(() => severity = v),
-            ),
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [Text('Low'), Text('Medium'), Text('High')],
-            ),
-          ], padding: 20),
-          const SizedBox(height: 24),
-          const Text('Detailed Description', style: labelStyle),
-          const SizedBox(height: 12),
-          panel([
-            const TextField(
-              maxLines: 4,
-              decoration: InputDecoration.collapsed(
-                hintText: 'Describe what you see…',
-              ),
-            ),
-          ]),
-          const SizedBox(height: 24),
-          const Text('Visual Evidence (Optional)', style: labelStyle),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 160,
-                  child: OutlinedButton(
-                    onPressed: () => preview(context, 'Photo capture'),
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                    ),
-                    child: const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.add_a_photo_outlined),
-                        Text('Take Photo'),
-                      ],
-                    ),
+          ])
+            InkWell(
+              onTap: () async {
+                try {
+                  if (await launchUrl(
+                    Uri.parse(item.$2),
+                    mode: LaunchMode.externalApplication,
+                  )) {
+                    return;
+                  }
+                } catch (_) {}
+                if (mounted) notice(item.$2);
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                child: Text(
+                  item.$1,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: blue,
+                    decoration: TextDecoration.underline,
                   ),
                 ),
               ),
-              const SizedBox(width: 14),
-              if (evidence)
-                Expanded(
-                  child: Stack(
-                    children: [
-                      photo('evidence', height: 160),
-                      Positioned(
-                        right: 0,
-                        child: IconButton.filled(
-                          onPressed: () => setState(() => evidence = false),
-                          icon: const Icon(Icons.close),
-                          style: IconButton.styleFrom(backgroundColor: red),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                const Spacer(),
-            ],
-          ),
-          const SizedBox(height: 16),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text(
-              'Report anonymously to the GuardME community.',
-              style: bodyStyle,
             ),
-            value: anonymous,
-            onChanged: (v) => setState(() => anonymous = v!),
-          ),
-          FilledButton.icon(
-            onPressed: () => preview(context, 'Report submission'),
-            label: const Text('Submit Report'),
-            icon: const Icon(Icons.send_outlined),
-          ),
-          const Text(
-            'Preview only · Reports stay on this screen.',
-            textAlign: TextAlign.center,
-            style: bodyStyle,
-          ),
         ],
       ),
     ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    if (mapDiagnostics) MapDiagnostics.log('build');
+    final p = fix?.position;
+    return Column(
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final compact = box.maxHeight < 420;
+              return Stack(
+                children: [
+                  FlutterMap(
+                    mapController: map,
+                    options: MapOptions(
+                      initialCenter: const LatLng(12.88, 121.77),
+                      initialZoom: 5,
+                      minZoom: 3,
+                      maxZoom: 19,
+                      interactionOptions: const InteractionOptions(
+                        flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                      ),
+                      onTap: (_, _) => dismiss(),
+                      onMapEvent: (_) {
+                        if (failedTiles.isNotEmpty) {
+                          scheduleMicrotask(updateTileWarning);
+                        }
+                      },
+                      onPositionChanged: (_, gesture) {
+                        if (gesture) movement++;
+                      },
+                    ),
+                    children: [
+                      if (client.key.isNotEmpty)
+                        TileLayer(
+                          key: ValueKey(reload),
+                          urlTemplate: tileTemplate,
+                          tileProvider: tiles,
+                          tileDisplay: mapTileDisplay,
+                          userAgentPackageName: 'com.example.guardme',
+                          tileDimension: tileDimension,
+                          zoomOffset: -1,
+                          panBuffer: 0,
+                          keepBuffer: 1,
+                          evictErrorTileStrategy:
+                              EvictErrorTileStrategy.notVisible,
+                          tileUpdateTransformer:
+                              TileUpdateTransformers.throttle(
+                                const Duration(milliseconds: 120),
+                              ),
+                          maxNativeZoom: 19,
+                          errorTileCallback: tileFailed,
+                        ),
+                      MarkerLayer(
+                        markers: [
+                          if (selected != null)
+                            Marker(
+                              point: selected!.point,
+                              width: 42,
+                              height: 42,
+                              alignment: Alignment.topCenter,
+                              child: Icon(
+                                Icons.location_on,
+                                color: violet,
+                                size: 42,
+                                semanticLabel: selected!.label,
+                              ),
+                            ),
+                          if (p != null)
+                            Marker(
+                              point: LatLng(p.latitude, p.longitude),
+                              child: const CircleAvatar(
+                                backgroundColor: Colors.white,
+                                child: Icon(
+                                  Icons.circle,
+                                  color: blue,
+                                  semanticLabel: 'Last location fix',
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  if (!compact)
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 12,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: box.maxHeight * .39,
+                        ),
+                        child: SingleChildScrollView(child: sheet()),
+                      ),
+                    ),
+                  if (box.maxHeight > 135)
+                    Positioned(
+                      top: 76,
+                      right: 16,
+                      child: Column(
+                        children: [
+                          if (!compact)
+                            control('Zoom in', Icons.add, () => zoom(1)),
+                          if (!compact)
+                            control('Zoom out', Icons.remove, () => zoom(-1)),
+                          control('Recenter', Icons.my_location, () {
+                            dismiss();
+                            locate(prompt: true);
+                          }),
+                        ],
+                      ),
+                    ),
+                  Positioned(
+                    // Keep the editable state when the keyboard hides the sheet.
+                    key: const ValueKey('destination-search'),
+                    top: 12,
+                    left: 16,
+                    right: 16,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _searchVersion,
+                      builder: (_, _, _) => searchBox(
+                        (box.maxHeight - 74).clamp(0, 300).toDouble(),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: client.loadingTiles,
+                      builder: (_, loading, _) => loading
+                          ? const LinearProgressIndicator(
+                              minHeight: 3,
+                              color: blue,
+                              semanticsLabel: 'Loading map tiles',
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        credits(),
+      ],
+    );
+  }
 }

@@ -242,8 +242,8 @@ class _OnboardingPreviewState extends State<OnboardingPreview> {
       'Preview voice and motion detection for future safety monitoring.',
     ),
     (
-      'Navigate with Confidence',
-      'Explore live heat-maps of your area and find the safest routes to your destination.',
+      'Explore the Map',
+      'Find your location and search for places in the Philippines. Map coverage may vary.',
     ),
     (
       'Instant Emergency SOS',
@@ -278,7 +278,6 @@ class _OnboardingPreviewState extends State<OnboardingPreview> {
         return Stack(
           children: [
             photo('streets', height: 320, radius: 28),
-            Positioned(left: 18, bottom: 16, child: photo('route', size: 72)),
             const Positioned(
               top: 42,
               right: 28,
