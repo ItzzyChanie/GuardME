@@ -7,10 +7,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.SystemClock
-import android.view.Surface
 import io.flutter.plugin.common.EventChannel
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.hypot
 
 /** Independent foreground listener. Never unregister another sensor client. */
@@ -22,6 +20,8 @@ class NavigationCompass(private val activity: Activity) :
     private val magnet = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
     private var sink: EventChannel.EventSink? = null
     private val matrix = FloatArray(9)
+    private val reference = FloatArray(9)
+    private val heading = CompassHeading()
     private var field: GeomagneticField? = null
     private var magneticAt = 0L
     private var last = 0L
@@ -67,6 +67,7 @@ class NavigationCompass(private val activity: Activity) :
         last = 0L
         gravityAt = 0L
         vectorAt = 0L
+        heading.reset()
     }
 
     override fun onCancel(arguments: Any?) {
@@ -95,7 +96,8 @@ class NavigationCompass(private val activity: Activity) :
             v.copyInto(down, endIndex = 3)
             return
         }
-        if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
+        val magneticOnly = event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD
+        if (magneticOnly) {
             val strength = hypot(hypot(v[0], v[1]), v[2])
             val plausible = abs(strength - model.fieldStrength / 1000f) < 15f
             if (!plausible) interference++
@@ -123,19 +125,19 @@ class NavigationCompass(private val activity: Activity) :
             SensorManager.getRotationMatrixFromVector(matrix, v)
         }
         last = now
-        // Project the display's top edge onto the east/north plane.
-        val (east, north) = when (activity.windowManager.defaultDisplay.rotation) {
-            Surface.ROTATION_90 -> -matrix[0] to -matrix[3]
-            Surface.ROTATION_180 -> -matrix[1] to -matrix[4]
-            Surface.ROTATION_270 -> matrix[0] to matrix[3]
-            else -> matrix[1] to matrix[4]
-        }
-        if (hypot(east, north) < 0.28f) {
+        val turns = activity.windowManager.defaultDisplay.rotation
+        // Compare only contemporaneous readings. Both are magnetic bearings.
+        val check = if (!magneticOnly && gravityAt != 0L &&
+            now - gravityAt <= 150 && now - magneticAt <= 150 &&
+            SensorManager.getRotationMatrix(reference, null, down, magnetic)) {
+            displayAzimuth(reference, turns)
+        } else null
+        val bearing = heading.accept(displayAzimuth(matrix, turns), check, now)
+        if (bearing == null) {
             sink?.success(null)
             return
         }
         accepted++
-        val bearing = Math.toDegrees(atan2(east.toDouble(), north.toDouble()))
         sink?.success((bearing + model.declination + 360.0) % 360.0)
     }
 }

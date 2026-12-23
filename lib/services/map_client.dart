@@ -103,6 +103,23 @@ MapFailure _transportFailure(Object error, bool tile) {
 
 // Shared across tab changes. This is a local guard, not account-wide metering.
 class MapBudget {
+  int _places = 0;
+  DateTime? _placesUntil;
+  MapFailure? _placesFailure;
+  void reservePlace(DateTime now) {
+    if (_placesUntil?.isAfter(now) ?? false) throw _placesFailure!;
+    if (_day == DateTime.utc(now.year, now.month, now.day) && _places >= 80) {
+      throw const MapFailure(
+        'Daily nearby search limit reached. Try tomorrow.',
+      );
+    }
+  }
+
+  void pausePlaces(Duration duration, MapFailure reason) {
+    _placesUntil = DateTime.now().add(duration);
+    _placesFailure = reason;
+  }
+
   DateTime? _day, _blockedUntil;
   int _units = 0;
   double get credits => _units / 4;
@@ -143,6 +160,7 @@ class MapBudget {
     if (_day != day) {
       _day = day;
       _units = 0;
+      _places = 0;
     }
     if (_blockedUntil?.isAfter(now) ?? false) {
       throw _reason!;
@@ -177,7 +195,11 @@ class MapBudget {
     }
   }
 
-  Future<void> reserve(bool tile, bool Function() cancelled) async {
+  Future<void> reserve(
+    bool tile,
+    bool Function() cancelled, {
+    bool place = false,
+  }) async {
     final slot = Completer<void>();
     final previous = tile ? _tiles : _searches;
     if (tile) {
@@ -193,7 +215,10 @@ class MapBudget {
       }
       if (tile && !cancelled()) await _waitForTiles();
       if (cancelled()) throw http.RequestAbortedException();
-      charge(tile, DateTime.now().toUtc());
+      final now = DateTime.now().toUtc();
+      if (place) reservePlace(now);
+      charge(tile, now);
+      if (place) _places++;
       _lastStart = _clock.elapsedMilliseconds;
       if (tile) _starts.addLast(_clock.elapsedMilliseconds);
     } catch (_) {
@@ -210,7 +235,14 @@ class MapBudget {
 
 class MapClient extends http.BaseClient {
   MapClient(this.key, {http.Client? transport, MapBudget? budget})
-    : _transport =
+    : _placesTransport =
+          transport ??
+          IOClient(
+            HttpClient()
+              ..idleTimeout = const Duration(minutes: 2)
+              ..connectionTimeout = const Duration(seconds: 22),
+          ),
+      _transport =
           transport ??
           IOClient(
             HttpClient()
@@ -223,10 +255,12 @@ class MapClient extends http.BaseClient {
   final suggestions = SuggestionCache();
   final String key;
   final http.Client _transport;
+  final http.Client _placesTransport;
   bool _closed = false;
   Completer<void>? _search;
   final _activeTiles = <Future<void>>{};
   final loadingTiles = ValueNotifier(false);
+  final offline = ValueNotifier(false);
   int _pending = 0;
   Timer? _loadingDelay;
 
@@ -241,9 +275,11 @@ class MapClient extends http.BaseClient {
     _closed = true;
     _loadingDelay?.cancel();
     loadingTiles.dispose();
+    offline.dispose();
     cancelSearch();
     suggestions.clear();
     _transport.close();
+    if (!identical(_transport, _placesTransport)) _placesTransport.close();
   }
 
   // Attach the key only at the transport boundary so image cache keys,
@@ -251,6 +287,10 @@ class MapClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (_closed) throw http.RequestAbortedException();
+    // flutter_map has already checked its tile cache at this point.
+    if (offline.value) {
+      throw const MapFailure('Offline · Map data unavailable.');
+    }
     if (request.url.host != 'maps.geoapify.com') return _send(request);
     if (++_pending == 1) {
       _loadingDelay = Timer(
@@ -281,7 +321,7 @@ class MapClient extends http.BaseClient {
         : null;
     var obsolete = false;
     abort?.then((_) => obsolete = true);
-    bool cancelled() => _closed || obsolete;
+    bool cancelled() => _closed || obsolete || offline.value;
     for (var attempt = 0; ; attempt++) {
       final queued = mapDiagnostics ? MapDiagnostics.ms : 0;
       final id = mapDiagnostics && tile
@@ -305,7 +345,7 @@ class MapClient extends http.BaseClient {
 
       abort?.then((_) => cancel());
       try {
-        await budget.reserve(tile, cancelled);
+        await budget.reserve(tile, cancelled, place: url.path == '/v2/places');
         if (mapDiagnostics) {
           started = MapDiagnostics.ms;
           MapDiagnostics.log(
@@ -314,6 +354,8 @@ class MapClient extends http.BaseClient {
         }
         final timeout = tile
             ? Duration(seconds: attempt == 0 ? 6 : 15)
+            : url.path == '/v2/places'
+            ? const Duration(seconds: 25)
             : Duration(seconds: attempt == 0 ? 3 : 10);
         final result = await _download(
           request,
@@ -346,7 +388,9 @@ class MapClient extends http.BaseClient {
           MapDiagnostics.log('end $id $reason ${MapDiagnostics.ms - started}');
         }
         if (cancelled()) throw http.RequestAbortedException();
-        if (error is HandshakeException || attempt >= (tile ? 2 : 1)) {
+        if (url.path == '/v2/places' ||
+            error is HandshakeException ||
+            attempt >= (tile ? 2 : 1)) {
           throw _transportFailure(error, tile);
         }
       } finally {
@@ -388,7 +432,10 @@ class MapClient extends http.BaseClient {
       authenticated.headers.remove('if-none-match');
       authenticated.headers.remove('if-modified-since');
     }
-    final response = await _transport.send(authenticated);
+    final transport = original.path == '/v2/places'
+        ? _placesTransport
+        : _transport;
+    final response = await transport.send(authenticated);
     if (response.statusCode != 200 && response.statusCode != 304) {
       if (mapDiagnostics) MapDiagnostics.log('http ${response.statusCode}');
       final status = response.statusCode;
@@ -432,7 +479,10 @@ class MapClient extends http.BaseClient {
             ).difference(DateTime.now()).inSeconds;
           } catch (_) {}
         }
-        budget.pause(
+        final pause = original.path == '/v2/places'
+            ? budget.pausePlaces
+            : budget.pause;
+        pause(
           Duration(
             seconds: seconds != null && seconds > 0
                 ? seconds
@@ -455,7 +505,17 @@ class MapClient extends http.BaseClient {
     }
     // Read through the end of the response before flutter_map caches it.
     // A dropped connection can otherwise leave an incomplete PNG on disk.
-    final bytes = await response.stream.toBytes();
+    var size = 0;
+    final bytes = await http.ByteStream(
+      response.stream.map((chunk) {
+        if (original.path == '/v2/places' && (size += chunk.length) > 262144) {
+          throw const MapFailure(
+            'Place response too large. Try a smaller area.',
+          );
+        }
+        return chunk;
+      }),
+    ).toBytes();
     if (tile && response.statusCode == 200 && !_completePng(bytes)) {
       throw const FormatException('Incomplete map tile');
     }

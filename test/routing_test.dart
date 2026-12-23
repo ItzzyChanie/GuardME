@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:guardme/features/navigation_marker.dart';
 import 'package:guardme/features/map_preview.dart';
+import 'package:guardme/services/facilities.dart';
 import 'package:guardme/services/safety_location.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -141,6 +142,165 @@ class _Routes implements RoutingProvider {
 }
 
 void main() {
+  testWidgets(
+    'offline preview survives tab change, supports GPS and compass, and reconnects',
+    (tester) async {
+      var online = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('guardme/navigation'),
+          null,
+        );
+      });
+      const compass = MethodChannel('guardme/navigation_compass');
+      messenger.setMockMethodCallHandler(compass, (_) async => null);
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('guardme/navigation'),
+        (call) async => call.method == 'online' ? online : null,
+      );
+      final gps = _Tracking();
+      final api = _Routes();
+      final session = MapSession();
+      Future<void> openMap() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MapPreview(
+                session: session,
+                client: MapClient(''),
+                routing: api,
+                provider: gps,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        gps.stream.add(sample(0, 0, live: true));
+        await tester.pumpAndSettle();
+      }
+
+      await openMap();
+      final dynamic state = tester.state(find.byType(MapPreview));
+      state.select((label: 'Test destination', point: finish));
+      await tester.pumpAndSettle();
+      final original = state.choices;
+      expect(original, isNotNull);
+      final page = PlaceSample(
+        start,
+        1000,
+        PlaceGroup.assistance,
+        DateTime.now(),
+        const [],
+        0,
+        false,
+      );
+      state.places.cache.add(page);
+      state.pins = page;
+      // Interrupt a mode switch during its debounce, before directions load.
+      await tester.tap(find.text('Driving'));
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(state.loading, isTrue);
+      online = false;
+      await state.checkNetwork();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(state.offline, isTrue);
+      await tester.tap(find.text('Driving'));
+      await tester.pumpAndSettle();
+      expect(state.choices, same(original));
+      await tester.pumpWidget(const SizedBox());
+      await openMap();
+      await tester.tap(find.text('Show last route'));
+      await tester.pumpAndSettle();
+      final dynamic restored = tester.state(find.byType(MapPreview));
+      expect(restored.pins, same(page));
+      expect(
+        await restored.places.find(start, PlaceGroup.assistance),
+        same(page),
+      );
+      expect(restored.choices, same(original));
+      expect(restored.nav, isNull);
+      await tester.ensureVisible(find.text('Start navigation'));
+      await tester.tap(find.text('Start navigation'));
+      await tester.pumpAndSettle();
+      expect(gps.stream.hasListener, isTrue);
+      gps.stream.add(sample(1, 2, live: true));
+      await tester.pumpAndSettle();
+      await messenger.handlePlatformMessage(
+        compass.name,
+        const StandardMethodCodec().encodeSuccessEnvelope(90.0),
+        null,
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('phone-heading-arrow')), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.alt_route),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(api.calls, [TravelMode.walking]);
+      online = true;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(restored.offline, isFalse);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.alt_route),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(find.text('End Navigation'));
+      await tester.pump();
+      expect(session.preview, isNull);
+      await tester.pumpWidget(const SizedBox());
+      await gps.stream.close();
+    },
+  );
+
+  testWidgets('facility preview reuses routing and waits for Start', (
+    tester,
+  ) async {
+    final gps = _Tracking();
+    final api = _Routes();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MapPreview(client: MapClient(''), routing: api, provider: gps),
+        ),
+      ),
+    );
+    await tester.pump();
+    gps.stream.add(sample(0, 0, live: true));
+    await tester.pumpAndSettle();
+    final dynamic state = tester.state(find.byType(MapPreview));
+    state.previewFacility(
+      const Facility(
+        'id',
+        finish,
+        Kind.hospital,
+        'Test Hospital',
+        null,
+        null,
+        null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(api.calls, [TravelMode.walking]);
+    expect(state.selected.point, finish);
+    expect(state.nav, isNull);
+    expect(find.text('Start navigation'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(state.environment.value.route.trip.to, finish);
+    await tester.pumpWidget(const SizedBox());
+    await gps.stream.close();
+  });
+
   testWidgets('mode switch, foreground session and end release GPS', (
     tester,
   ) async {
@@ -205,8 +365,15 @@ void main() {
       tester.widget<Transform>(arrow).transform.entry(1, 1),
       closeTo(-1, 1e-6),
     );
+    await tester.tap(find.byTooltip('Use heading up'));
+    await tester.pump();
     await compass(270);
     expect(tester.widget<Transform>(arrow).transform.entry(1, 0), lessThan(0));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(state.north.value, closeTo(-state.bearing.value, .01));
+    await tester.tap(find.byTooltip('Use north up'));
+    await tester.pump();
+    expect(state.north.value, 0);
     // The two-metre GPS update advanced progress independently of heading.
     expect(find.textContaining('110 m'), findsOneWidget);
     api.unavailable = true;

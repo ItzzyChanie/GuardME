@@ -128,6 +128,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   bool _saving = false;
   bool _sosOpen = false;
   int _tab = 0;
+  final _mapSession = MapSession();
 
   @override
   void initState() {
@@ -315,7 +316,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       tips: () => _select(3),
       alternate: _alternate,
     ),
-    1 => const MapPreview(),
+    1 => MapPreview(session: _mapSession),
     2 => ContactsPage(settings: settings, save: _save),
     3 => Guides(contacts: _manageContacts),
     _ => MorePage(

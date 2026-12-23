@@ -1,9 +1,38 @@
+import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guardme/features/map_preview.dart';
 import 'package:guardme/services/map_client.dart';
 import 'package:latlong2/latlong.dart';
+
+class _TileCache implements MapCachingProvider {
+  int reads = 0;
+  @override
+  bool get isSupported => true;
+  @override
+  Future<CachedMapTile?> getTile(String url) async {
+    reads++;
+    return (
+      bytes: TileProvider.transparentImage,
+      metadata: CachedMapTileMetadata(
+        staleAt: DateTime.now().toUtc().add(const Duration(minutes: 5)),
+        lastModified: null,
+        etag: null,
+      ),
+    );
+  }
+
+  @override
+  Future<void> putTile({
+    required String url,
+    required CachedMapTileMetadata metadata,
+    Uint8List? bytes,
+  }) async {
+    fail('An offline cache hit should not write a tile');
+  }
+}
 
 class _MemoryTiles extends TileProvider {
   final image = MemoryImage(TileProvider.transparentImage);
@@ -14,6 +43,34 @@ class _MemoryTiles extends TileProvider {
 }
 
 void main() {
+  testWidgets('network tile provider decodes a fresh cache hit offline', (
+    tester,
+  ) async {
+    final client = MapClient('test')..offline.value = true;
+    final cache = _TileCache();
+    final provider = NetworkTileProvider(
+      httpClient: client,
+      cachingProvider: cache,
+    );
+    addTearDown(client.close);
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    final context = tester.element(find.byType(ScaffoldMessenger));
+    final image = provider.getImageWithCancelLoadingSupport(
+      const TileCoordinates(1, 2, 3),
+      TileLayer(urlTemplate: tileTemplate, tileProvider: provider),
+      Completer<void>().future,
+    );
+    Object? failure;
+    await tester.runAsync(
+      () =>
+          precacheImage(image, context, onError: (error, _) => failure = error),
+    );
+    expect(cache.reads, 1);
+    expect(failure, isNull);
+    await tester.pump();
+  });
+
   testWidgets('a fully cached pan, zoom and return keeps every target tile', (
     tester,
   ) async {

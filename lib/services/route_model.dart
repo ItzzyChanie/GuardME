@@ -31,6 +31,8 @@ class RoadRoute {
     this.seconds,
     this.steps, {
     this.roads = const [],
+    this.extras = const {},
+    this.dataset,
   }) {
     if (points.length < 2 ||
         !points.every(usablePoint) ||
@@ -60,6 +62,9 @@ class RoadRoute {
   final double distance, seconds;
   final List<Maneuver> steps;
   final List<Map<String, dynamic>> roads;
+  final Map<String, dynamic> extras;
+  final String? dataset;
+  final acquired = DateTime.now().toUtc();
   final offsets = <double>[0];
 }
 

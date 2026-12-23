@@ -142,6 +142,9 @@ class Directions implements RoutingProvider {
       obsolete = true;
     });
     for (var attempt = 0; ; attempt++) {
+      if (maps.offline.value) {
+        throw const RouteFailure('Connect for directions.');
+      }
       final stop = Completer<void>();
       void cancel() {
         if (!stop.isCompleted) stop.complete();
@@ -158,7 +161,7 @@ class Directions implements RoutingProvider {
         if (obsolete) throw const RouteFailure('Request cancelled.');
         final request = bike
             ? _motorcycle(trip)
-            : _ors(trip, attempt == 0 && gap <= 100000);
+            : _ors(trip, attempt == 0 && gap <= 100000, attempt == 0);
         final req =
             http.AbortableRequest(
                 request.method,
@@ -177,6 +180,13 @@ class Directions implements RoutingProvider {
         if (obsolete) throw const RouteFailure('Request cancelled.');
         final status = response.statusCode;
         if (status != 200) {
+          if (!bike &&
+              attempt == 0 &&
+              status == 400 &&
+              response.body.contains('extra_info')) {
+            // Retry once without optional data if the hosted schema changes.
+            continue;
+          }
           if ([408, 502, 503, 504].contains(status) &&
               attempt == 0 &&
               response.headers['retry-after'] == null) {
@@ -251,7 +261,7 @@ class Directions implements RoutingProvider {
     }),
   );
 
-  http.Request _ors(Trip t, bool alternatives) =>
+  http.Request _ors(Trip t, bool alternatives, bool details) =>
       http.Request(
           'POST',
           Uri.https(
@@ -268,6 +278,13 @@ class Directions implements RoutingProvider {
             for (final p in [t.from, t.to]) [p.longitude, p.latitude],
           ],
           if (alternatives) 'alternative_routes': {'target_count': 3},
+          if (details)
+            'extra_info': [
+              'surface',
+              'waytype',
+              'waycategory',
+              if (t.mode == TravelMode.driving) 'roadaccessrestrictions',
+            ],
         });
 
   Never _failure(http.Response response, bool bike) {
@@ -388,6 +405,11 @@ RouteChoices parseRoutes(Map<String, dynamic> data, Trip t) {
           (summary[bike ? 'time' : 'duration'] as num).toDouble(),
           steps,
           roads: roads,
+          extras: a['extras'] is Map<String, dynamic> ? a['extras'] : const {},
+          dataset: switch (data['metadata']) {
+            {'engine': {'osm_date': String date}} => date,
+            _ => null,
+          },
         ),
       );
     } on RouteFailure catch (e) {

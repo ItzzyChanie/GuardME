@@ -16,6 +16,10 @@ import '../services/map_diagnostics.dart';
 import '../services/safety_location.dart';
 import '../ui.dart';
 import 'navigation_marker.dart';
+import 'nearby.dart';
+import '../services/facilities.dart';
+import '../services/environment.dart';
+import '../services/osm_regions.dart';
 
 // Keep fast typing responsive. If the user is entering one character at a
 // time with longer gaps, avoid sending a prefix before every next keystroke.
@@ -61,14 +65,23 @@ class _MapGps extends LocationProvider {
   );
 }
 
+/// Owned by the home screen. No GPS stream or network client survives a tab change.
+class MapSession {
+  final pages = <PlaceSample>[];
+  PlaceSample? pins;
+  ({Destination destination, RouteChoices routes, LatLng? manual})? preview;
+}
+
 class MapPreview extends StatefulWidget {
   const MapPreview({
     super.key,
     this.client,
+    this.session,
     this.routing,
     this.provider = const _MapGps(),
   });
   final MapClient? client;
+  final MapSession? session;
   final RoutingProvider? routing;
   final LocationProvider provider;
   @override
@@ -83,6 +96,111 @@ class _MapPreviewState extends State<MapPreview>
   final _editClock = Stopwatch();
   final focus = FocusNode();
   late final client = widget.client ?? MapClient(mapKey);
+  late final places = Places(client);
+  late final session = widget.session ?? MapSession();
+  Timer? connectivity;
+  int networkRevision = 0;
+  bool get offline => client.offline.value;
+
+  void restorePreview() {
+    final saved = session.preview;
+    if (saved == null || nav != null) return;
+    dismiss();
+    invalidate();
+    movement++;
+    setState(() {
+      selected = saved.destination;
+      input.text = saved.destination.label;
+      choices = saved.routes;
+      manual = saved.manual;
+      mode = saved.routes.current.trip.mode;
+      origin = saved.routes.current.trip.from;
+    });
+    frameRoutes();
+    enrich(saved.routes.current);
+  }
+
+  final regions = OsmRegions();
+  PlaceSample? pins;
+  Kind? pinFilter;
+  final environment = ValueNotifier<RouteEnvironment?>(null);
+  Timer? enrichment;
+  int analysisId = 0;
+
+  void enrich(RoadRoute route) {
+    final id = ++analysisId;
+    enrichment?.cancel();
+    environment.value = null;
+    bool obsolete() =>
+        !mounted || paused || id != analysisId || choices?.current != route;
+    enrichment = Timer(const Duration(milliseconds: 800), () async {
+      if (obsolete()) return;
+      try {
+        final data = await analyzeRoute(
+          route,
+          client.key.isEmpty ? null : places,
+          obsolete,
+          local: regions.enrich,
+          onProgress: (partial) => environment.value = partial,
+        );
+        if (!obsolete()) environment.value = data;
+      } catch (_) {
+        // Optional data must never modify route or navigation state.
+      }
+    });
+  }
+
+  void previewFacility(Facility? f) {
+    if (!mounted || f == null || nav != null) return;
+    if (offline) {
+      notice(
+        'Connect to plan a route. Cached places are available on the map.',
+      );
+      return;
+    }
+    resetRoute();
+    pins = null;
+    pinFilter = null;
+    select((label: f.label, point: f.point));
+  }
+
+  Future<void> nearby() async {
+    dismiss();
+    final chosen = await showModalBottomSheet<Facility>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => Nearby(
+        places: places,
+        center: map.camera.center,
+        destination: selected?.point,
+        sample: pins,
+        kind: pinFilter,
+        gps: () async {
+          if (!freshFix(fix?.position, DateTime.now(), TravelMode.walking)) {
+            await locate(prompt: true);
+          }
+          final p = fix?.position;
+          return freshFix(p, DateTime.now(), TravelMode.walking)
+              ? locationOf(p!)
+              : null;
+        },
+        publish: (sample, kind) {
+          if (!mounted) return;
+          setState(() {
+            pins = sample;
+            pinFilter = kind;
+          });
+          if (sample != null) {
+            movement++;
+            map.move(sample.center, sample.radius == 1000 ? 14 : 12.5);
+          }
+        },
+      ),
+    );
+    previewFacility(chosen);
+  }
+
   late final tiles = NetworkTileProvider(
     httpClient: client,
     cachingProvider: mapDiagnostics ? MeasuredTileCache() : null,
@@ -119,6 +237,7 @@ class _MapPreviewState extends State<MapPreview>
   late final AnimationController interpolation;
   LatLng? _from, _to;
   DateTime? lastCameraTurn;
+  Timer? pendingTurn;
   bool headingUp = false;
   Future<void>? locatingNow;
   Widget? routeLayer;
@@ -148,6 +267,8 @@ class _MapPreviewState extends State<MapPreview>
   }
 
   void alignCamera({bool force = false}) {
+    pendingTurn?.cancel();
+    pendingTurn = null;
     if (!mounted || nav == null || paused) return;
     final angle = bearing.value;
     if (angle == null || !headingUp) {
@@ -160,11 +281,21 @@ class _MapPreviewState extends State<MapPreview>
     if (!following) return;
     final now = DateTime.now();
     final delta = turnDelta(north.value, -angle);
-    if (!force &&
-        (delta.abs() < 4 ||
-            lastCameraTurn != null &&
-                now.difference(lastCameraTurn!).inMilliseconds < 240)) {
-      return;
+    if (!force) {
+      if (delta.abs() < 4) return;
+      final previous = lastCameraTurn;
+      if (previous != null) {
+        final elapsed = now.difference(previous).inMilliseconds;
+        if (elapsed >= 0 && elapsed < 240) {
+          // A final sensor sample can fall inside the throttle window.
+          // Read the latest bearing when the window ends, even if it settles.
+          pendingTurn = Timer(
+            Duration(milliseconds: 240 - elapsed),
+            () => alignCamera(force: true),
+          );
+          return;
+        }
+      }
     }
     lastCameraTurn = now;
     map.rotate(-angle);
@@ -224,7 +355,7 @@ class _MapPreviewState extends State<MapPreview>
   }
 
   void switchMode(TravelMode value) {
-    if (mode == value) return;
+    if (offline || mode == value) return;
     invalidate();
     mode = value;
     calculate(switching: true);
@@ -239,10 +370,12 @@ class _MapPreviewState extends State<MapPreview>
   StreamSubscription<Position>? tracking;
   Timer? monitor;
   String? routeError, gpsError;
-  bool loading = false, following = false, offline = false, paused = false;
+  bool loading = false, following = false, paused = false;
   int generation = 0, trackId = 0;
 
   void invalidate() {
+    analysisId++;
+    enrichment?.cancel();
     generation++;
     retrying = false;
     requests.cancel();
@@ -251,6 +384,10 @@ class _MapPreviewState extends State<MapPreview>
   }
 
   void stopTracking() {
+    if (nav == null && !paused) return;
+    pendingTurn?.cancel();
+    pendingTurn = null;
+    lastCameraTurn = null;
     if (navigationMetrics && sampleClock.isRunning) {
       sampleClock.stop();
       navMetric(
@@ -269,11 +406,11 @@ class _MapPreviewState extends State<MapPreview>
     tracking?.cancel();
     tracking = null;
     following = false;
-    offline = false;
     gpsError = null;
   }
 
   void resetRoute() {
+    if (!paused) session.preview = null;
     invalidate();
     stopTracking();
     requests.clear();
@@ -306,7 +443,7 @@ class _MapPreviewState extends State<MapPreview>
     bool automatic = false,
     bool switching = false,
   }) async {
-    if (selected == null || loading || paused) return;
+    if (offline || selected == null || loading || paused) return;
     final session = nav;
     if (reroute) {
       if (session == null ||
@@ -359,6 +496,12 @@ class _MapPreviewState extends State<MapPreview>
           cached ?? await requests.load(trip, pinned: pinned, refresh: reroute);
       if (!mounted || generation != id) return;
       choices = result;
+      this.session.preview = (
+        destination: selected!,
+        routes: result,
+        manual: manual,
+      );
+      enrich(result.current);
       origin = result.current.trip.from;
       if (reroute) {
         final replacement = Navigation(result.current)
@@ -441,15 +584,45 @@ class _MapPreviewState extends State<MapPreview>
     track();
   }
 
-  Future<void> checkNetwork(int id) async {
+  Future<void> checkNetwork() async {
+    if (paused || !mounted) return;
+    final id = ++networkRevision;
+    final bool? online;
     try {
-      final online = await const MethodChannel(
+      online = await const MethodChannel(
         'guardme/navigation',
       ).invokeMethod<bool>('online');
-      if (mounted && trackId == id && online != null && offline == online) {
-        setState(() => offline = !online);
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+    if (!mounted ||
+        paused ||
+        id != networkRevision ||
+        online == null ||
+        offline != online) {
+      return;
+    }
+    client.offline.value = !online;
+    if (!online) {
+      dismiss();
+      if (loading) {
+        invalidate();
+        nav?.pending = false;
+        if (choices == null && session.preview != null) {
+          restorePreview();
+        } else if (choices == null) {
+          routeError = 'Connect to load directions.';
+        }
       }
-    } catch (_) {}
+    } else {
+      failedTiles.clear();
+      tileError = null;
+      reload++;
+    }
+    syncPreviewCompass();
+    setState(() {});
   }
 
   void track() {
@@ -462,12 +635,11 @@ class _MapPreviewState extends State<MapPreview>
         ..start();
     }
     final id = ++trackId;
-    checkNetwork(id);
+    checkNetwork();
     final initial = fix?.position;
     if (initial != null) bearing.start(initial);
     monitor = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted || id != trackId) return;
-      if (timer.tick % 5 == 0) checkNetwork(id);
       final now = DateTime.now();
       bearing.expire(now);
       final p = fix?.position;
@@ -548,7 +720,7 @@ class _MapPreviewState extends State<MapPreview>
   }
 
   void pickOrigin(LatLng point) {
-    if (nav != null || selected == null) return;
+    if (offline || nav != null || selected == null) return;
     dismiss();
     invalidate();
     manual = point;
@@ -566,6 +738,7 @@ class _MapPreviewState extends State<MapPreview>
         final index = hits.value?.hitValues.firstOrNull;
         if (nav == null && index != null && choices == options) {
           setState(() => options.selected = index);
+          enrich(options.current);
         }
       },
       child: PolylineLayer<int>(
@@ -621,7 +794,12 @@ class _MapPreviewState extends State<MapPreview>
         maxLines: 3,
         overflow: TextOverflow.ellipsis,
       ),
-      if (offline || tileError != null)
+      if (offline)
+        const Text(
+          'Offline · Following loaded route. Rerouting unavailable.',
+          style: bodyStyle,
+        )
+      else if (tileError != null)
         const Text(
           'Updates may be unavailable · Using saved route in memory',
           style: bodyStyle,
@@ -649,7 +827,9 @@ class _MapPreviewState extends State<MapPreview>
             if (!n.arrived)
               IconButton(
                 tooltip: 'Recalculate',
-                onPressed: loading ? null : () => calculate(reroute: true),
+                onPressed: loading || offline
+                    ? null
+                    : () => calculate(reroute: true),
                 icon: const Icon(Icons.alt_route, color: blue),
               ),
           ],
@@ -674,7 +854,7 @@ class _MapPreviewState extends State<MapPreview>
                 borderRadius: BorderRadius.circular(14),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: () => switchMode(m),
+                  onTap: offline ? null : () => switchMode(m),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     child: Column(
@@ -713,11 +893,13 @@ class _MapPreviewState extends State<MapPreview>
           ),
           if (manual != null)
             TextButton(
-              onPressed: () {
-                invalidate();
-                manual = null;
-                calculate();
-              },
+              onPressed: offline
+                  ? null
+                  : () {
+                      invalidate();
+                      manual = null;
+                      calculate();
+                    },
               child: const Text('Use GPS'),
             ),
           if (options != null)
@@ -745,7 +927,7 @@ class _MapPreviewState extends State<MapPreview>
           children: [
             Expanded(child: Text(routeError!, style: bodyStyle)),
             TextButton(
-              onPressed: () => calculate(),
+              onPressed: offline ? null : () => calculate(),
               child: const Text('Retry'),
             ),
           ],
@@ -762,7 +944,10 @@ class _MapPreviewState extends State<MapPreview>
                     selected: i == options.selected,
                     selectedColor: blue.withValues(alpha: .12),
                     showCheckmark: false,
-                    onSelected: (_) => setState(() => options.selected = i),
+                    onSelected: (_) {
+                      setState(() => options.selected = i);
+                      enrich(options.current);
+                    },
                     label: Column(
                       children: [
                         Text(
@@ -795,6 +980,20 @@ class _MapPreviewState extends State<MapPreview>
           style: FilledButton.styleFrom(backgroundColor: blue),
           child: Text(locating ? 'Checking GPS…' : 'Start navigation'),
         ),
+        ValueListenableBuilder<RouteEnvironment?>(
+          valueListenable: environment,
+          builder: (_, data, _) => Text(
+            data == null || data.route != options.current
+                ? 'Environmental details unavailable'
+                : 'Surface data · ${(100 * data.coverage("surface")).round()}% of route · ${data.pending
+                          ? "Checking area…"
+                          : data.failures.isEmpty && data.samples.isNotEmpty
+                          ? "Area sampled near midpoint"
+                          : "Limited area data"}'
+                      '${data.localStatus.isEmpty ? "" : "\n${data.localStatus}"}',
+            style: bodyStyle,
+          ),
+        ),
       ],
     ];
   }
@@ -823,6 +1022,26 @@ class _MapPreviewState extends State<MapPreview>
     });
   }
 
+  void syncPreviewCompass() {
+    if (nav != null) return;
+    final p = fix?.position;
+    if (!paused && offline && p != null) {
+      marker.value = locationOf(p);
+      bearing.start(p);
+    } else {
+      bearing.stop();
+    }
+  }
+
+  void watchNetwork() {
+    checkNetwork();
+    connectivity?.cancel();
+    connectivity = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (timer.tick % 5 == 0) checkNetwork();
+      if (offline && nav == null) bearing.expire(DateTime.now());
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -834,6 +1053,11 @@ class _MapPreviewState extends State<MapPreview>
     )..addListener(tickMarker);
     bearing.addListener(alignCamera);
     bearing.addListener(countDirection);
+    places.cache.addAll(session.pages.where((s) => !s.stale(DateTime.now())));
+    if (places.cache.contains(session.pins)) pins = session.pins;
+    session.pages.clear();
+    session.pins = null;
+    watchNetwork();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) locate();
@@ -844,16 +1068,19 @@ class _MapPreviewState extends State<MapPreview>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && paused) {
       paused = false;
+      watchNetwork();
       if (nav != null) map.rotate(0);
       if (nav != null && !nav!.arrived) {
         following = true;
         track();
-      } else if (selected == null) {
+      } else if (selected == null || offline) {
         locate();
       }
     }
     if (state == AppLifecycleState.paused) {
       paused = true;
+      connectivity?.cancel();
+      if (nav == null) bearing.stop();
       invalidate();
       if (nav != null) {
         stopTracking();
@@ -880,6 +1107,11 @@ class _MapPreviewState extends State<MapPreview>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    connectivity?.cancel();
+    session.pages
+      ..clear()
+      ..addAll(places.cache);
+    session.pins = pins;
     lookup?.cancel();
     debounce?.cancel();
     expiry?.cancel();
@@ -893,6 +1125,8 @@ class _MapPreviewState extends State<MapPreview>
     marker.dispose();
     hits.dispose();
     directions.close();
+    places.close();
+    environment.dispose();
     client.close();
     input.dispose();
     _searchVersion.dispose();
@@ -934,13 +1168,17 @@ class _MapPreviewState extends State<MapPreview>
       if (!mounted || paused || nav != null) return;
       expiry?.cancel();
       setState(() => fix = result);
+      syncPreviewCompass();
       final p = result.position;
       if (p != null) {
         if (start == movement && selected == null) {
           map.move(LatLng(p.latitude, p.longitude), p.accuracy > 500 ? 12 : 16);
         }
         expiry = Timer(const Duration(minutes: 2) - result.age, () {
-          if (mounted) setState(() => fix = null);
+          if (mounted) {
+            setState(() => fix = null);
+            syncPreviewCompass();
+          }
         });
       }
     } catch (_) {
@@ -966,6 +1204,7 @@ class _MapPreviewState extends State<MapPreview>
   }
 
   void changed(String raw, {bool immediate = false}) {
+    if (offline && raw.isNotEmpty) return;
     final delay = suggestionDelay(_editClock.elapsedMilliseconds);
     _editClock
       ..reset()
@@ -1010,6 +1249,7 @@ class _MapPreviewState extends State<MapPreview>
   }
 
   void select(Destination place) {
+    if (offline) return;
     dismiss();
     movement++;
     input.text = place.label;
@@ -1031,6 +1271,7 @@ class _MapPreviewState extends State<MapPreview>
           controller: input,
           focusNode: focus,
           enabled: client.key.isNotEmpty,
+          readOnly: offline,
           onChanged: changed,
           textInputAction: TextInputAction.search,
           onSubmitted: (text) {
@@ -1055,7 +1296,9 @@ class _MapPreviewState extends State<MapPreview>
             filled: true,
             fillColor: Colors.white,
             border: InputBorder.none,
-            hintText: 'Search destination',
+            hintText: offline
+                ? 'Offline · Search unavailable'
+                : 'Search destination',
             hintStyle: bodyStyle,
             prefixIcon: const Icon(Icons.search, color: blue),
             suffixIcon: input.text.isEmpty
@@ -1137,7 +1380,17 @@ class _MapPreviewState extends State<MapPreview>
           'Map setup required · Geoapify key missing',
           style: labelStyle,
         ),
-      if (tileError != null && nav == null)
+      if (offline && nav == null)
+        const Text(
+          'Offline · Cached map and places only. New routes require internet.',
+          style: bodyStyle,
+        ),
+      if (choices == null && session.preview != null && !loading)
+        TextButton(
+          onPressed: restorePreview,
+          child: const Text('Show last route'),
+        ),
+      if (!offline && tileError != null && nav == null)
         Row(
           children: [
             Expanded(child: Text(tileError!, style: bodyStyle)),
@@ -1293,6 +1546,17 @@ class _MapPreviewState extends State<MapPreview>
                           errorTileCallback: tileFailed,
                         ),
                       if (choices != null) lines(),
+                      if (pins != null && nav == null)
+                        placeMarkers(pins!, pinFilter, (f) async {
+                          previewFacility(
+                            await placeInfo(
+                              context,
+                              pins!,
+                              f,
+                              offline: offline,
+                            ),
+                          );
+                        }),
                       MarkerLayer(
                         rotate: true,
                         markers: [
@@ -1324,7 +1588,7 @@ class _MapPreviewState extends State<MapPreview>
                                 semanticLabel: selected!.label,
                               ),
                             ),
-                          if (p != null && nav == null)
+                          if (p != null && nav == null && !offline)
                             Marker(
                               point: locationOf(p),
                               child: const CircleAvatar(
@@ -1338,7 +1602,7 @@ class _MapPreviewState extends State<MapPreview>
                             ),
                         ],
                       ),
-                      if (nav != null)
+                      if (nav != null || offline && p != null)
                         NavigationMarker(
                           point: marker,
                           accuracy: p?.accuracy ?? 0,
@@ -1361,6 +1625,16 @@ class _MapPreviewState extends State<MapPreview>
                               box.maxHeight * (selected == null ? .39 : .45),
                         ),
                         child: SingleChildScrollView(child: sheet()),
+                      ),
+                    ),
+                  if (nav == null && !compact && !focus.hasFocus)
+                    Positioned(
+                      top: 76,
+                      left: 16,
+                      child: control(
+                        'Nearby facilities',
+                        Icons.local_hospital_outlined,
+                        nearby,
                       ),
                     ),
                   if (box.maxHeight > 135)

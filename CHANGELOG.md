@@ -1,5 +1,10 @@
 # GuardME changelog
 
+## Part 5D — Accepted 23 December 2026
+
+- The owner accepted nearby facility search, environmental data collection, heading improvements and limited offline support on the Vivo V2061. All 206 Flutter tests passed.
+- The [acceptance report](GuardME_Part5D_Report.md) distinguishes device checks from simulated tests. The [regional pilot](GuardME_Part5D_Regions.md) and [distribution assessment](GuardME_Part5D_Distribution.md) document remaining evidence gaps. Recovery tag `part-5d-accepted`.
+
 ## Part 5C — Accepted 23 December 2026
 
 - The owner confirmed all manual routing and navigation tests passed on the Vivo V2061. The [acceptance record](GuardME_Part5C_Report.md) includes the accepted limitations.

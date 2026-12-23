@@ -25,6 +25,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/stitch/
+    - assets/osm/
     - assets/fonts/OFL.txt
   fonts:
     - family: Plus Jakarta Sans
