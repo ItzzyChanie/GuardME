@@ -138,7 +138,7 @@ class MapBudget {
     }
   }
 
-  void charge(bool tile, DateTime now) {
+  void charge(bool tile, DateTime now, {int credits = 1}) {
     final day = DateTime.utc(now.year, now.month, now.day);
     if (_day != day) {
       _day = day;
@@ -147,11 +147,34 @@ class MapBudget {
     if (_blockedUntil?.isAfter(now) ?? false) {
       throw _reason!;
     }
-    final units = tile ? 1 : 4;
+    final units = tile ? 1 : 4 * credits;
     if (_units + units > 10000) {
       throw const MapFailure('Local map limit reached. Try tomorrow.');
     }
     _units += units;
+  }
+
+  int _lastStart = -1000, _routeUntil = 0;
+
+  // A motorcycle request costs four credits. Give it its own second,
+  // including a quiet window before it starts, across both existing queues.
+  Future<void> reserveMotorcycle(bool Function() cancelled) async {
+    final pending = Future.wait([_tiles, _searches]);
+    final slot = Completer<void>();
+    _tiles = _searches = slot.future;
+    try {
+      await pending;
+      final wait = _lastStart + 1000 - _clock.elapsedMilliseconds;
+      if (!cancelled() && wait > 0) {
+        await Future<void>.delayed(Duration(milliseconds: wait));
+      }
+      if (cancelled()) throw http.RequestAbortedException();
+      charge(false, DateTime.now().toUtc(), credits: 4);
+      _lastStart = _clock.elapsedMilliseconds;
+      _routeUntil = _lastStart + 1000;
+    } finally {
+      slot.complete();
+    }
   }
 
   Future<void> reserve(bool tile, bool Function() cancelled) async {
@@ -164,9 +187,14 @@ class MapBudget {
     }
     await previous;
     try {
+      final wait = _routeUntil - _clock.elapsedMilliseconds;
+      if (!cancelled() && wait > 0) {
+        await Future<void>.delayed(Duration(milliseconds: wait));
+      }
       if (tile && !cancelled()) await _waitForTiles();
       if (cancelled()) throw http.RequestAbortedException();
       charge(tile, DateTime.now().toUtc());
+      _lastStart = _clock.elapsedMilliseconds;
       if (tile) _starts.addLast(_clock.elapsedMilliseconds);
     } catch (_) {
       slot.complete();

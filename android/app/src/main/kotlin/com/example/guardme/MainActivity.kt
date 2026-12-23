@@ -9,6 +9,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : SosHost() {
+    private val navigationSamples = java.util.ArrayDeque<String>()
+    private val compass by lazy { NavigationCompass(this) }
     var shakeChannel: MethodChannel? = null
         private set
 
@@ -32,12 +34,16 @@ class MainActivity : SosHost() {
     }
 
     override fun onStop() {
+        compass.stop()
         Guardian.visibility(false)
         super.onStop()
     }
 
     override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
-        if (args?.contains("guardian") == true) {
+        if (args?.contains("navigation") == true) {
+            navigationSamples.forEach { writer.println("GMNav $it") }
+            writer.println("GMNav " + compass.diagnostics())
+        } else if (args?.contains("guardian") == true) {
             Guardian.dump(writer)
             Tap.dump(writer)
         }
@@ -45,6 +51,7 @@ class MainActivity : SosHost() {
     }
 
     override fun onDestroy() {
+        compass.onCancel(null)
         sosGate.release(this)
         ShakeAlert.detach(this)
         shakeChannel = null
@@ -56,6 +63,7 @@ class MainActivity : SosHost() {
 
     override fun onResume() {
         super.onResume()
+        compass.start()
         ShakeAlert.deliver()
     }
 
@@ -76,6 +84,25 @@ class MainActivity : SosHost() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        io.flutter.plugin.common.EventChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "guardme/navigation_compass").setStreamHandler(compass)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/navigation")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "timing") {
+                    val sample = call.arguments as? String
+                    if (sample != null && sample.length <= 160 &&
+                        sample.matches(Regex("(directions|transient|preview|tracking) (walking|driving|motorcycle)( [a-zA-Z]+=(-?[0-9]+|true|false))+"))) {
+                        if (navigationSamples.size >= 32) navigationSamples.removeFirst()
+                        navigationSamples.addLast(sample)
+                    }
+                    result.success(null)
+                } else if (call.method != "online") result.notImplemented()
+                else result.success(runCatching {
+                    val network = getSystemService(android.net.ConnectivityManager::class.java)
+                    network.getNetworkCapabilities(network.activeNetwork)
+                        ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                }.getOrNull())
+            }
         Guardian.init(this)
         ShakeAlert.attach(this)
         ShakeAlert.open(intent)

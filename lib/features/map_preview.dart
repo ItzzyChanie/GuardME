@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/services.dart';
+import '../services/navigation.dart';
+import '../services/routing.dart';
+import '../services/route_model.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -10,6 +15,7 @@ import '../services/map_client.dart';
 import '../services/map_diagnostics.dart';
 import '../services/safety_location.dart';
 import '../ui.dart';
+import 'navigation_marker.dart';
 
 // Keep fast typing responsive. If the user is entering one character at a
 // time with longer gaps, avoid sending a prefix before every next keystroke.
@@ -41,19 +47,36 @@ bool isTileVisible(MapCamera camera, TileCoordinates tile) {
   );
 }
 
+class _MapGps extends LocationProvider {
+  const _MapGps();
+  Stream<Position> active(TravelMode mode) => Geolocator.getPositionStream(
+    locationSettings: AndroidSettings(
+      accuracy: LocationAccuracy.high,
+      intervalDuration: Duration(
+        milliseconds: mode == TravelMode.walking ? 1800 : 1000,
+      ),
+      // Keep stationary fixes for freshness, heading fallback and arrival confirmation.
+      distanceFilter: 0,
+    ),
+  );
+}
+
 class MapPreview extends StatefulWidget {
   const MapPreview({
     super.key,
     this.client,
-    this.provider = const LocationProvider(),
+    this.routing,
+    this.provider = const _MapGps(),
   });
   final MapClient? client;
+  final RoutingProvider? routing;
   final LocationProvider provider;
   @override
   State<MapPreview> createState() => _MapPreviewState();
 }
 
-class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
+class _MapPreviewState extends State<MapPreview>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final map = MapController();
   final input = TextEditingController();
   final _searchVersion = ValueNotifier(0);
@@ -74,6 +97,707 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
   final failedTiles = Map<TileImage, String>.identity();
   int revision = 0, movement = 0, reload = 0;
   bool locating = false, searching = false;
+
+  bool retrying = false;
+  late final directions = Directions(
+    client,
+    onRetry: () {
+      if (mounted && loading) setState(() => retrying = true);
+    },
+  );
+  final bearing = BearingController();
+  final sampleClock = Stopwatch();
+  int gpsCount = 0, headingCount = 0, firstDirection = -1;
+  void countDirection() {
+    if (navigationMetrics && sampleClock.isRunning && bearing.value != null) {
+      if (headingCount++ == 0) firstDirection = sampleClock.elapsedMilliseconds;
+    }
+  }
+
+  final north = ValueNotifier(0.0);
+  final marker = ValueNotifier(const LatLng(0, 0));
+  late final AnimationController interpolation;
+  LatLng? _from, _to;
+  DateTime? lastCameraTurn;
+  bool headingUp = false;
+  Future<void>? locatingNow;
+  Widget? routeLayer;
+  (RouteChoices, int, bool)? layerKey;
+
+  void tickMarker() {
+    final a = _from!, b = _to!, t = interpolation.value;
+    moveMarker(
+      LatLng(
+        a.latitude + (b.latitude - a.latitude) * t,
+        a.longitude + (b.longitude - a.longitude) * t,
+      ),
+    );
+  }
+
+  void moveMarker(LatLng point) {
+    marker.value = point;
+    if (following && nav != null && gpsError == null) centerOn(point);
+  }
+
+  void centerOn(LatLng point) {
+    map.move(
+      point,
+      17,
+      offset: Offset(0, -map.camera.nonRotatedSize.height * .10),
+    );
+  }
+
+  void alignCamera({bool force = false}) {
+    if (!mounted || nav == null || paused) return;
+    final angle = bearing.value;
+    if (angle == null || !headingUp) {
+      if (north.value != 0) {
+        map.rotate(0);
+        north.value = 0;
+      }
+      return;
+    }
+    if (!following) return;
+    final now = DateTime.now();
+    final delta = turnDelta(north.value, -angle);
+    if (!force &&
+        (delta.abs() < 4 ||
+            lastCameraTurn != null &&
+                now.difference(lastCameraTurn!).inMilliseconds < 240)) {
+      return;
+    }
+    lastCameraTurn = now;
+    map.rotate(-angle);
+    north.value = -angle;
+    centerOn(marker.value);
+  }
+
+  void orient() {
+    if (headingUp) {
+      headingUp = false;
+    } else if (bearing.value == null) {
+      notice('North up · Waiting for a reliable heading.');
+      return;
+    } else {
+      headingUp = true;
+      following = true;
+    }
+    alignCamera(force: true);
+    setState(() {});
+  }
+
+  Widget compass() => ValueListenableBuilder<double>(
+    valueListenable: north,
+    builder: (_, angle, _) => IconButton(
+      tooltip: headingUp ? 'Use north up' : 'Use heading up',
+      onPressed: orient,
+      style: IconButton.styleFrom(
+        backgroundColor: Colors.white,
+        elevation: 2,
+        shadowColor: Colors.black26,
+      ),
+      icon: Transform.rotate(
+        angle: angle * math.pi / 180,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'N',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: blue,
+              ),
+            ),
+            Icon(Icons.navigation, size: 18, color: red),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  void loseFix(String reason) {
+    interpolation.stop();
+    nav?.signalLost();
+    bearing.accept(null);
+    if (gpsError != reason) setState(() => gpsError = reason);
+  }
+
+  void switchMode(TravelMode value) {
+    if (mode == value) return;
+    invalidate();
+    mode = value;
+    calculate(switching: true);
+  }
+
+  late final requests = RouteRequests(widget.routing ?? directions);
+  final hits = ValueNotifier<LayerHitResult<int>?>(null);
+  TravelMode mode = TravelMode.walking;
+  LatLng? manual, origin;
+  RouteChoices? choices;
+  Navigation? nav;
+  StreamSubscription<Position>? tracking;
+  Timer? monitor;
+  String? routeError, gpsError;
+  bool loading = false, following = false, offline = false, paused = false;
+  int generation = 0, trackId = 0;
+
+  void invalidate() {
+    generation++;
+    retrying = false;
+    requests.cancel();
+    loading = false;
+    routeError = null;
+  }
+
+  void stopTracking() {
+    if (navigationMetrics && sampleClock.isRunning) {
+      sampleClock.stop();
+      navMetric(
+        'tracking ${mode.name} elapsed=${sampleClock.elapsedMilliseconds} fixes=$gpsCount changes=$headingCount firstMs=$firstDirection',
+      );
+    }
+    trackId++;
+    interpolation.stop();
+    bearing.stop();
+    if (north.value != 0) {
+      if (!paused && mounted) map.rotate(0);
+      north.value = 0;
+    }
+    headingUp = false;
+    monitor?.cancel();
+    tracking?.cancel();
+    tracking = null;
+    following = false;
+    offline = false;
+    gpsError = null;
+  }
+
+  void resetRoute() {
+    invalidate();
+    stopTracking();
+    requests.clear();
+    layerKey = null;
+    routeLayer = null;
+    choices = null;
+    nav = null;
+    origin = null;
+    manual = null;
+  }
+
+  void frameRoutes() {
+    final h = map.camera.nonRotatedSize.height;
+    if (choices == null || h < 235) return;
+    map.fitCamera(
+      CameraFit.coordinates(
+        coordinates: [
+          origin!,
+          selected!.point,
+          for (final r in choices!.routes) ...r.points,
+        ],
+        padding: EdgeInsets.fromLTRB(26, 88, 64, h * .45 + 16),
+        maxZoom: 18,
+      ),
+    );
+  }
+
+  Future<void> calculate({
+    bool reroute = false,
+    bool automatic = false,
+    bool switching = false,
+  }) async {
+    if (selected == null || loading || paused) return;
+    final session = nav;
+    if (reroute) {
+      if (session == null ||
+          gpsError != null ||
+          !freshFix(fix?.position, DateTime.now(), mode)) {
+        notice('Wait for a precise GPS fix.');
+        return;
+      }
+      if (!session.reserve(DateTime.now(), manual: !automatic)) {
+        if (!automatic) notice('Please wait for the recalculation cooldown.');
+        return;
+      }
+    }
+    invalidate();
+    final timing = Stopwatch()..start();
+    final id = generation;
+    setState(() {
+      loading = true;
+      if (!reroute) {
+        choices = null;
+        origin = manual;
+      }
+    });
+    try {
+      LatLng? start = reroute ? null : manual;
+      if (start == null) {
+        if (!freshFix(fix?.position, DateTime.now(), mode)) {
+          await locate();
+          if (!mounted || generation != id) return;
+        }
+        final p = fix?.position;
+        if (!freshFix(p, DateTime.now(), mode)) {
+          throw RouteFailure(
+            p == null
+                ? fix?.detail ?? 'GPS unavailable.'
+                : 'Need a recent, more precise GPS fix.',
+          );
+        }
+        start = locationOf(p!);
+      }
+      final trip = (from: start, to: selected!.point, mode: mode);
+      final pinned = manual != null;
+      final gpsMs = timing.elapsedMilliseconds;
+      final cached = reroute ? null : requests.recent(trip, pinned: pinned);
+      if (switching && cached == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 220));
+        if (!mounted || generation != id) return;
+      }
+      final result =
+          cached ?? await requests.load(trip, pinned: pinned, refresh: reroute);
+      if (!mounted || generation != id) return;
+      choices = result;
+      origin = result.current.trip.from;
+      if (reroute) {
+        final replacement = Navigation(result.current)
+          ..lastRequest = session!.lastRequest;
+        final position = fix?.position;
+        if (position != null && gpsError == null) {
+          replacement.observe(position, DateTime.now());
+        }
+        nav = replacement;
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && generation == id) {
+            frameRoutes();
+            if (navigationMetrics) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && id == generation) {
+                  navMetric(
+                    'preview ${mode.name} cached=${cached != null} gps=$gpsMs frame=${timing.elapsedMilliseconds}',
+                  );
+                }
+              });
+            }
+          }
+        });
+      }
+    } catch (e) {
+      if (!mounted || generation != id) return;
+      routeError = e is RouteFailure ? e.message : 'Directions unavailable.';
+      if (reroute) session!.failed = true;
+    } finally {
+      if (mounted && generation == id) {
+        setState(() {
+          loading = false;
+          session?.pending = false;
+        });
+      }
+    }
+  }
+
+  void follow() {
+    following = true;
+    final p = fix?.position;
+    if (gpsError == null && freshFix(p, DateTime.now(), mode)) {
+      centerOn(marker.value);
+      alignCamera(force: true);
+    } else if (p != null) {
+      centerOn(locationOf(p));
+    }
+  }
+
+  Future<void> startNavigation() async {
+    if (loading || nav != null || paused) return;
+    final id = generation;
+    if (!freshFix(fix?.position, DateTime.now(), mode)) {
+      await locate(prompt: true);
+    }
+    if (!mounted || generation != id || nav != null) return;
+    final p = fix?.position;
+    if (!freshFix(p, DateTime.now(), mode)) {
+      notice(
+        p == null
+            ? fix?.detail ?? 'GPS unavailable.'
+            : 'Wait for a more accurate GPS fix.',
+      );
+      return;
+    }
+    if (meters(locationOf(p!), choices!.current.points.first) >
+        (mode == TravelMode.walking ? 40 : 65)) {
+      notice('Move closer to the route start or route from GPS.');
+      return;
+    }
+    expiry?.cancel();
+    lookup?.cancel();
+    manual = null;
+    marker.value = locationOf(p);
+    setState(() {
+      nav = Navigation(choices!.current)..observe(p, DateTime.now());
+      follow();
+    });
+    track();
+  }
+
+  Future<void> checkNetwork(int id) async {
+    try {
+      final online = await const MethodChannel(
+        'guardme/navigation',
+      ).invokeMethod<bool>('online');
+      if (mounted && trackId == id && online != null && offline == online) {
+        setState(() => offline = !online);
+      }
+    } catch (_) {}
+  }
+
+  void track() {
+    if (navigationMetrics) {
+      gpsCount = 0;
+      headingCount = 0;
+      firstDirection = -1;
+      sampleClock
+        ..reset()
+        ..start();
+    }
+    final id = ++trackId;
+    checkNetwork(id);
+    final initial = fix?.position;
+    if (initial != null) bearing.start(initial);
+    monitor = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || id != trackId) return;
+      if (timer.tick % 5 == 0) checkNetwork(id);
+      final now = DateTime.now();
+      bearing.expire(now);
+      final p = fix?.position;
+      if ((p == null || now.difference(p.timestamp).inSeconds >= 10) &&
+          gpsError == null) {
+        loseFix('GPS stale · Showing last fix');
+      }
+    });
+    void failed() {
+      if (!mounted || id != trackId) return;
+      stopTracking();
+      loseFix('GPS stopped. Check permission and location.');
+    }
+
+    try {
+      final source = widget.provider;
+      final stream = source is _MapGps
+          ? source.active(mode)
+          : source.positions();
+      tracking = stream.listen(
+        (p) {
+          if (!mounted || id != trackId) return;
+          final session = nav!;
+          final now = DateTime.now();
+          final last = fix?.position;
+          if (last != null && !p.timestamp.isAfter(last.timestamp)) return;
+          if (!freshFix(p, now, mode) ||
+              now.difference(p.timestamp).inSeconds >= 10) {
+            loseFix('Weak GPS · Showing last fix');
+            return;
+          }
+          if (navigationMetrics) gpsCount++;
+          if (last == null) bearing.start(p);
+          final off = session.observe(p, now);
+          final animate =
+              gpsError == null &&
+              interpolateFix(last, p, mode) &&
+              !session.arrived;
+          gpsError = null;
+          fix = LocationResult.fix(p, false, now.difference(p.timestamp), null);
+          bearing.accept(p);
+          interpolation.stop();
+          if (animate) {
+            _from = marker.value;
+            _to = locationOf(p);
+            interpolation.forward(from: 0);
+          } else {
+            moveMarker(locationOf(p));
+          }
+          setState(() {
+            if (session.arrived) {
+              stopTracking();
+              invalidate();
+            }
+          });
+          if (off && !offline) calculate(reroute: true, automatic: true);
+        },
+        onError: (_) => failed(),
+        onDone: failed,
+        cancelOnError: true,
+      );
+    } catch (_) {
+      failed();
+    }
+  }
+
+  void endNavigation() {
+    resetRoute();
+    setState(() {
+      nav = null;
+      fix = null;
+      choices = null;
+      origin = null;
+      selected = null;
+      input.clear();
+    });
+    locate();
+  }
+
+  void pickOrigin(LatLng point) {
+    if (nav != null || selected == null) return;
+    dismiss();
+    invalidate();
+    manual = point;
+    calculate();
+  }
+
+  Widget lines() {
+    final options = choices!;
+    final current = options.selected;
+    final key = (options, current, nav != null);
+    if (key == layerKey && routeLayer != null) return routeLayer!;
+    layerKey = key;
+    return routeLayer = GestureDetector(
+      onTap: () {
+        final index = hits.value?.hitValues.firstOrNull;
+        if (nav == null && index != null && choices == options) {
+          setState(() => options.selected = index);
+        }
+      },
+      child: PolylineLayer<int>(
+        hitNotifier: hits,
+        polylines: [
+          for (final i in [
+            if (nav == null)
+              for (var j = 0; j < options.routes.length; j++)
+                if (j != current) j,
+            current,
+          ])
+            Polyline<int>(
+              points: options.routes[i].points,
+              hitValue: i,
+              strokeWidth: i == current ? 6 : 4,
+              color: i == current ? blue : violet,
+              borderStrokeWidth: 2,
+              borderColor: Colors.white,
+            ),
+        ],
+      ),
+    );
+  }
+
+  String distanceLabel(double m) =>
+      m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1)} km';
+  String timeLabel(double seconds) => '${(seconds / 60).ceil()} min';
+  IconData modeIcon(TravelMode value) => switch (value) {
+    TravelMode.walking => Icons.directions_walk,
+    TravelMode.driving => Icons.directions_car,
+    TravelMode.motorcycle => Icons.two_wheeler,
+  };
+
+  Widget navigationBanner() {
+    final n = nav!;
+    final next = n.next;
+    final text = n.arrived
+        ? 'Reached the route endpoint'
+        : gpsError ??
+              (loading
+                  ? 'Recalculating…'
+                  : n.deviated
+                  ? 'Off route · Directions may be outdated'
+                  : n.failed
+                  ? 'Update failed · Directions may be outdated'
+                  : next == null
+                  ? 'Follow the marked route'
+                  : '${distanceLabel(next.distance)} · ${next.text}');
+    return panel([
+      Text(
+        text,
+        style: labelStyle,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      ),
+      if (offline || tileError != null)
+        const Text(
+          'Updates may be unavailable · Using saved route in memory',
+          style: bodyStyle,
+        ),
+    ], padding: 12);
+  }
+
+  List<Widget> routeControls() {
+    final options = choices;
+    final n = nav;
+    if (n != null) {
+      return [
+        Row(
+          children: [
+            Icon(modeIcon(mode), color: blue),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                n.arrived
+                    ? '${meters(n.route.points.last, selected!.point).round()} m from pin'
+                    : '${distanceLabel(n.remaining)} · ~${timeLabel(n.eta)} left',
+                style: labelStyle,
+              ),
+            ),
+            if (!n.arrived)
+              IconButton(
+                tooltip: 'Recalculate',
+                onPressed: loading ? null : () => calculate(reroute: true),
+                icon: const Icon(Icons.alt_route, color: blue),
+              ),
+          ],
+        ),
+        if (routeError != null) Text(routeError!, style: bodyStyle),
+        if (!n.arrived && tracking == null)
+          TextButton(onPressed: track, child: const Text('Retry GPS')),
+        FilledButton(
+          onPressed: endNavigation,
+          style: FilledButton.styleFrom(backgroundColor: blue),
+          child: const Text('End Navigation'),
+        ),
+      ];
+    }
+    return [
+      Row(
+        children: [
+          for (final m in TravelMode.values)
+            Expanded(
+              child: Material(
+                color: mode == m ? blue : soft,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => switchMode(m),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Column(
+                      children: [
+                        Icon(
+                          modeIcon(m),
+                          size: 20,
+                          color: m == mode ? Colors.white : blue,
+                        ),
+                        FittedBox(
+                          child: Text(
+                            m.label,
+                            style: labelStyle.copyWith(
+                              fontSize: 12,
+                              color: m == mode ? Colors.white : ink,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              manual == null
+                  ? 'GPS start · Hold map to change'
+                  : 'Pinned start',
+              style: bodyStyle,
+            ),
+          ),
+          if (manual != null)
+            TextButton(
+              onPressed: () {
+                invalidate();
+                manual = null;
+                calculate();
+              },
+              child: const Text('Use GPS'),
+            ),
+          if (options != null)
+            IconButton(
+              tooltip: 'Fit routes',
+              onPressed: frameRoutes,
+              icon: const Icon(Icons.fit_screen, color: blue),
+              visualDensity: VisualDensity.compact,
+            ),
+        ],
+      ),
+      if (loading) ...[
+        Text(
+          locating
+              ? 'Checking GPS…'
+              : retrying
+              ? 'Retrying ${mode.label.toLowerCase()} directions…'
+              : 'Finding ${mode.label.toLowerCase()} routes…',
+          style: bodyStyle,
+        ),
+        const LinearProgressIndicator(semanticsLabel: 'Finding routes'),
+      ],
+      if (routeError != null)
+        Row(
+          children: [
+            Expanded(child: Text(routeError!, style: bodyStyle)),
+            TextButton(
+              onPressed: () => calculate(),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      if (options != null) ...[
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (i, r) in options.routes.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: i == options.selected,
+                    selectedColor: blue.withValues(alpha: .12),
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => options.selected = i),
+                    label: Column(
+                      children: [
+                        Text(
+                          '${timeLabel(r.seconds)} · ${distanceLabel(r.distance)}',
+                          style: labelStyle,
+                        ),
+                        Text(
+                          '${mode.label} · ${i == options.fastest ? "Fastest" : "Route ${i + 1}"}',
+                          style: bodyStyle.copyWith(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (meters(options.current.points.last, selected!.point) > 15)
+          Text(
+            'Route ends ${distanceLabel(meters(options.current.points.last, selected!.point))} from pin.',
+            style: bodyStyle,
+          ),
+        if (mode == TravelMode.motorcycle)
+          const Text(
+            'Check signs and engine limits. Expressway avoidance is imperfect.',
+            style: bodyStyle,
+          ),
+        FilledButton(
+          onPressed: locating ? null : startNavigation,
+          style: FilledButton.styleFrom(backgroundColor: blue),
+          child: Text(locating ? 'Checking GPS…' : 'Start navigation'),
+        ),
+      ],
+    ];
+  }
 
   void updateTileWarning() {
     if (!mounted) return;
@@ -102,6 +826,14 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    // Create the ticker while TickerMode is available, even for a map that
+    // closes before the first navigation fix.
+    interpolation = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+    )..addListener(tickMarker);
+    bearing.addListener(alignCamera);
+    bearing.addListener(countDirection);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) locate();
@@ -110,7 +842,27 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && paused) {
+      paused = false;
+      if (nav != null) map.rotate(0);
+      if (nav != null && !nav!.arrived) {
+        following = true;
+        track();
+      } else if (selected == null) {
+        locate();
+      }
+    }
     if (state == AppLifecycleState.paused) {
+      paused = true;
+      invalidate();
+      if (nav != null) {
+        stopTracking();
+        nav!.signalLost();
+        nav!.pending = false;
+        gpsError = 'Waiting for GPS…';
+      } else if (selected != null && choices == null) {
+        routeError = 'Route paused.';
+      }
       client.cancelSearch();
       lookup?.cancel();
       debounce?.cancel();
@@ -131,6 +883,16 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
     lookup?.cancel();
     debounce?.cancel();
     expiry?.cancel();
+    paused = true;
+    bearing.removeListener(alignCamera);
+    bearing.removeListener(countDirection);
+    resetRoute();
+    interpolation.dispose();
+    bearing.dispose();
+    north.dispose();
+    marker.dispose();
+    hits.dispose();
+    directions.close();
     client.close();
     input.dispose();
     _searchVersion.dispose();
@@ -139,8 +901,12 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> locate({bool prompt = false}) async {
-    if (locating) return;
+  Future<void> locate({bool prompt = false}) => locatingNow ??= _locate(
+    prompt: prompt,
+  ).whenComplete(() => locatingNow = null);
+
+  Future<void> _locate({bool prompt = false}) async {
+    if (locating || paused || nav != null) return;
     final start = movement;
     setState(() => locating = true);
     try {
@@ -165,12 +931,12 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
       );
       lookup = request;
       final result = await request.get();
-      if (!mounted) return;
+      if (!mounted || paused || nav != null) return;
       expiry?.cancel();
       setState(() => fix = result);
       final p = result.position;
       if (p != null) {
-        if (start == movement) {
+        if (start == movement && selected == null) {
           map.move(LatLng(p.latitude, p.longitude), p.accuracy > 500 ? 12 : 16);
         }
         expiry = Timer(const Duration(minutes: 2) - result.age, () {
@@ -210,7 +976,12 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
     final query = raw.trim();
     final center = map.camera.center;
     final cached = client.suggestions.lookup(query, center);
-    if (selected != null) setState(() => selected = null);
+    if (selected != null) {
+      setState(() {
+        resetRoute();
+        selected = null;
+      });
+    }
     suggestions = cached.places;
     searching = query.length >= 3 && !cached.exact;
     searchMessage = searching && suggestions.isEmpty ? 'Searching…' : null;
@@ -244,6 +1015,7 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
     input.text = place.label;
     setState(() => selected = place);
     map.move(place.point, 16);
+    calculate();
   }
 
   Widget searchBox(double height) => Material(
@@ -348,6 +1120,7 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
 
   void zoom(int delta) {
     movement++;
+    following = false;
     map.move(map.camera.center, map.camera.zoom + delta);
   }
 
@@ -364,7 +1137,7 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
           'Map setup required · Geoapify key missing',
           style: labelStyle,
         ),
-      if (tileError != null)
+      if (tileError != null && nav == null)
         Row(
           children: [
             Expanded(child: Text(tileError!, style: bodyStyle)),
@@ -378,32 +1151,36 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
             ),
           ],
         ),
-      Row(
-        children: [
-          const Icon(Icons.my_location, color: blue, size: 17),
-          const SizedBox(width: 8),
-          Expanded(child: Text(status, style: bodyStyle)),
-          if (fix?.issue == LocationIssue.disabled ||
-              fix?.issue == LocationIssue.blocked)
-            TextButton(
-              onPressed: () async {
-                try {
-                  if (fix?.issue == LocationIssue.disabled) {
-                    await Geolocator.openLocationSettings();
-                  } else {
-                    await Geolocator.openAppSettings();
+      if (selected != null) ...routeControls(),
+      if (selected == null || routeError != null && nav == null)
+        Row(
+          children: [
+            const Icon(Icons.my_location, color: blue, size: 17),
+            const SizedBox(width: 8),
+            Expanded(child: Text(status, style: bodyStyle)),
+            if (fix?.issue == LocationIssue.disabled ||
+                fix?.issue == LocationIssue.blocked)
+              TextButton(
+                onPressed: () async {
+                  try {
+                    if (fix?.issue == LocationIssue.disabled) {
+                      await Geolocator.openLocationSettings();
+                    } else {
+                      await Geolocator.openAppSettings();
+                    }
+                  } catch (_) {
+                    if (mounted) notice('Open Android location settings.');
                   }
-                } catch (_) {
-                  if (mounted) notice('Open Android location settings.');
-                }
-              },
-              child: const Text('Settings'),
-            ),
-        ],
-      ),
-      const Divider(height: 16),
-      const Text('Environmental score unavailable', style: labelStyle),
-      const Text('No area assessment yet.', style: bodyStyle),
+                },
+                child: const Text('Settings'),
+              ),
+          ],
+        ),
+      if (selected == null) ...[
+        const Divider(height: 16),
+        const Text('Environmental score unavailable', style: labelStyle),
+        const Text('No area assessment yet.', style: bodyStyle),
+      ],
     ], padding: 14);
   }
 
@@ -416,7 +1193,12 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
       child: Wrap(
         alignment: WrapAlignment.center,
         children: [
-          for (final item in const [
+          for (final item in [
+            if (choices != null && mode != TravelMode.motorcycle)
+              (
+                '© openrouteservice.org by HeiGIT',
+                'https://openrouteservice.org/',
+              ),
             ('Powered by Geoapify', 'https://www.geoapify.com/'),
             ('© OpenMapTiles', 'https://openmaptiles.org/'),
             (
@@ -476,13 +1258,17 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
                         flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                       ),
                       onTap: (_, _) => dismiss(),
+                      onLongPress: (_, point) => pickOrigin(point),
                       onMapEvent: (_) {
                         if (failedTiles.isNotEmpty) {
                           scheduleMicrotask(updateTileWarning);
                         }
                       },
                       onPositionChanged: (_, gesture) {
-                        if (gesture) movement++;
+                        if (gesture) {
+                          movement++;
+                          following = false;
+                        }
                       },
                     ),
                     children: [
@@ -506,8 +1292,25 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
                           maxNativeZoom: 19,
                           errorTileCallback: tileFailed,
                         ),
+                      if (choices != null) lines(),
                       MarkerLayer(
+                        rotate: true,
                         markers: [
+                          if (origin != null)
+                            Marker(
+                              point: origin!,
+                              width: 36,
+                              height: 36,
+                              child: const CircleAvatar(
+                                backgroundColor: Colors.white,
+                                child: Icon(
+                                  Icons.trip_origin,
+                                  color: green,
+                                  size: 34,
+                                  semanticLabel: "Starting point",
+                                ),
+                              ),
+                            ),
                           if (selected != null)
                             Marker(
                               point: selected!.point,
@@ -521,9 +1324,9 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
                                 semanticLabel: selected!.label,
                               ),
                             ),
-                          if (p != null)
+                          if (p != null && nav == null)
                             Marker(
-                              point: LatLng(p.latitude, p.longitude),
+                              point: locationOf(p),
                               child: const CircleAvatar(
                                 backgroundColor: Colors.white,
                                 child: Icon(
@@ -535,33 +1338,49 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
                             ),
                         ],
                       ),
+                      if (nav != null)
+                        NavigationMarker(
+                          point: marker,
+                          accuracy: p?.accuracy ?? 0,
+                          bearing: bearing,
+                          uncertain: gpsError != null,
+                        ),
                     ],
                   ),
-                  if (!compact)
+                  if (!compact ||
+                      selected != null &&
+                          box.maxHeight > 180 &&
+                          !focus.hasFocus)
                     Positioned(
                       left: 16,
                       right: 16,
                       bottom: 12,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                          maxHeight: box.maxHeight * .39,
+                          maxHeight:
+                              box.maxHeight * (selected == null ? .39 : .45),
                         ),
                         child: SingleChildScrollView(child: sheet()),
                       ),
                     ),
                   if (box.maxHeight > 135)
                     Positioned(
-                      top: 76,
+                      top: nav == null ? 76 : 115,
                       right: 16,
                       child: Column(
                         children: [
-                          if (!compact)
+                          if (!compact && nav == null)
                             control('Zoom in', Icons.add, () => zoom(1)),
-                          if (!compact)
+                          if (!compact && nav == null)
                             control('Zoom out', Icons.remove, () => zoom(-1)),
+                          if (nav != null) compass(),
                           control('Recenter', Icons.my_location, () {
                             dismiss();
-                            locate(prompt: true);
+                            if (nav != null) {
+                              follow();
+                            } else {
+                              locate(prompt: true);
+                            }
                           }),
                         ],
                       ),
@@ -572,12 +1391,14 @@ class _MapPreviewState extends State<MapPreview> with WidgetsBindingObserver {
                     top: 12,
                     left: 16,
                     right: 16,
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: _searchVersion,
-                      builder: (_, _, _) => searchBox(
-                        (box.maxHeight - 74).clamp(0, 300).toDouble(),
-                      ),
-                    ),
+                    child: nav != null
+                        ? navigationBanner()
+                        : ValueListenableBuilder<int>(
+                            valueListenable: _searchVersion,
+                            builder: (_, _, _) => searchBox(
+                              (box.maxHeight - 74).clamp(0, 300).toDouble(),
+                            ),
+                          ),
                   ),
                   Positioned(
                     top: 0,

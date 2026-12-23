@@ -1,5 +1,13 @@
 # GuardME
 
+## Current release status
+
+The owner accepted [Part 5C routing and navigation](GuardME_Part5C_Report.md) on the Vivo V2061 on 23 December 2026. See the [engineering handoff](GuardME_Part5C_Handoff.md) for private configuration, test results, free-plan limits and recovery tag `part-5c-accepted`.
+
+**Production SOS can send real SMS.** Follow the [accepted emergency behavior and testing precautions](GuardME_Part4_Handoff.md). The simulation instructions below describe historical builds.
+
+## Historical Part 2 instructions
+
 GuardME currently prepares a simulated SOS on Android. **SOS never contacts
 anyone.** It cannot be relied on for emergency notification.
 

@@ -1,5 +1,11 @@
 # GuardME changelog
 
+## Part 5C — Accepted 23 December 2026
+
+- The owner confirmed all manual routing and navigation tests passed on the Vivo V2061. The [acceptance record](GuardME_Part5C_Report.md) includes the accepted limitations.
+- Walking and driving use openrouteservice Standard. Motorcycle directions use Geoapify Free. The foreground map shares route selection, GPS progress, phone-heading controls and controlled recalculation across modes.
+- Flutter analysis passed, all 176 Flutter tests passed and six native Kotlin check programs passed. The [handoff](GuardME_Part5C_Handoff.md) documents private setup and recovery with `part-5c-accepted`.
+
 ## v0.5.0 — 22 December 2026 · Android build 3
 
 - Added a resizable Android home-screen SOS widget and setup guidance with optional launcher pinning.
