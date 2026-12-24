@@ -17,6 +17,7 @@ import '../services/safety_location.dart';
 import '../ui.dart';
 import 'navigation_marker.dart';
 import 'route_comparison.dart';
+import 'environment_sheet.dart';
 import 'nearby.dart';
 import '../services/facilities.dart';
 import '../services/environment.dart';
@@ -25,7 +26,14 @@ import '../services/osm_regions.dart';
 // Keep fast typing responsive. If the user is entering one character at a
 // time with longer gaps, avoid sending a prefix before every next keystroke.
 Duration suggestionDelay(int editGapMs) =>
-    Duration(milliseconds: editGapMs >= 160 && editGapMs <= 370 ? 380 : 220);
+    Duration(milliseconds: editGapMs >= 160 && editGapMs <= 370 ? 380 : 160);
+
+bool usableForNearby(Position? p, DateTime now) =>
+    p != null &&
+    validPosition(p, 50) &&
+    usablePoint(locationOf(p)) &&
+    !p.timestamp.isAfter(now) &&
+    now.difference(p.timestamp) <= const Duration(seconds: 30);
 
 // Defer pruning until after the camera update. Immediate pruning can use
 // the preceding zoom's bounds when a cached image resolves synchronously.
@@ -197,6 +205,39 @@ class _MapPreviewState extends State<MapPreview>
     select((label: f.label, point: f.point));
   }
 
+  Widget assistance(PlaceSample? sample) => AssistanceShortcut(
+    sample: sample,
+    browse: nearby,
+    open: (page, facility) async {
+      previewFacility(
+        await placeInfo(context, page, facility, offline: offline),
+      );
+    },
+  );
+
+  // Share the map's existing lookup. A recent Android fix can satisfy a
+  // kilometre-wide search while the map continues acquiring its live fix.
+  Completer<Position?>? _nearbyPosition;
+
+  Future<LatLng?> nearbyGps() async {
+    if (paused || !mounted || nav != null) return null;
+    final current = fix?.position;
+    if (usableForNearby(current, DateTime.now())) return locationOf(current!);
+    final live = locate(prompt: true);
+    final early = _nearbyPosition;
+    final p = early == null ? null : await early.future;
+    if (!mounted || paused || nav != null) return null;
+    if (usableForNearby(p, DateTime.now())) return locationOf(p!);
+    await live;
+    final updated = fix?.position;
+    return mounted &&
+            !paused &&
+            nav == null &&
+            usableForNearby(updated, DateTime.now())
+        ? locationOf(updated!)
+        : null;
+  }
+
   Future<void> nearby() async {
     dismiss();
     final chosen = await showModalBottomSheet<Facility>(
@@ -209,15 +250,7 @@ class _MapPreviewState extends State<MapPreview>
         destination: selected?.point,
         sample: pins,
         kind: pinFilter,
-        gps: () async {
-          if (!freshFix(fix?.position, DateTime.now(), TravelMode.walking)) {
-            await locate(prompt: true);
-          }
-          final p = fix?.position;
-          return freshFix(p, DateTime.now(), TravelMode.walking)
-              ? locationOf(p!)
-              : null;
-        },
+        gps: nearbyGps,
         publish: (sample, kind) {
           if (!mounted) return;
           setState(() {
@@ -465,7 +498,12 @@ class _MapPreviewState extends State<MapPreview>
           selected!.point,
           for (final r in choices!.routes) ...r.points,
         ],
-        padding: EdgeInsets.fromLTRB(26, 88, 64, h * .53 + 16),
+        padding: EdgeInsets.fromLTRB(
+          56,
+          88,
+          82,
+          math.min(previewHeight(h) + 16, h - 112),
+        ),
         maxZoom: 18,
       ),
     );
@@ -1020,15 +1058,6 @@ class _MapPreviewState extends State<MapPreview>
           style: FilledButton.styleFrom(backgroundColor: blue),
           child: Text(locating ? 'Checking GPS…' : 'Start navigation'),
         ),
-        const SizedBox(height: 12),
-        ValueListenableBuilder<ComparisonData>(
-          valueListenable: comparisons,
-          builder: (_, data, _) => RouteComparison(
-            options: options,
-            data: data,
-            select: (i) => chooseRoute(options, i),
-          ),
-        ),
       ],
     ];
   }
@@ -1178,6 +1207,7 @@ class _MapPreviewState extends State<MapPreview>
 
   Future<void> _locate({bool prompt = false}) async {
     if (locating || paused || nav != null) return;
+    final early = _nearbyPosition = Completer<Position?>();
     final start = movement;
     setState(() => locating = true);
     try {
@@ -1196,6 +1226,11 @@ class _MapPreviewState extends State<MapPreview>
       }
       if (!mounted) return;
       final request = SafetyLocation(
+        onDevicePosition: (p) {
+          if (!early.isCompleted && usableForNearby(p, DateTime.now())) {
+            early.complete(p);
+          }
+        },
         provider: widget.provider,
         budget: const Duration(seconds: 12),
         maxAge: const Duration(seconds: 30),
@@ -1225,6 +1260,8 @@ class _MapPreviewState extends State<MapPreview>
         );
       }
     } finally {
+      if (!early.isCompleted) early.complete(null);
+      _nearbyPosition = null;
       if (mounted) setState(() => locating = false);
     }
   }
@@ -1242,6 +1279,7 @@ class _MapPreviewState extends State<MapPreview>
 
   void changed(String raw, {bool immediate = false}) {
     if (offline && raw.isNotEmpty) return;
+    final began = mapDiagnostics ? MapDiagnostics.ms : 0;
     final delay = suggestionDelay(_editClock.elapsedMilliseconds);
     _editClock
       ..reset()
@@ -1262,6 +1300,11 @@ class _MapPreviewState extends State<MapPreview>
     searching = query.length >= 3 && !cached.exact;
     searchMessage = searching && suggestions.isEmpty ? 'Searching…' : null;
     _searchVersion.value++;
+    if (mapDiagnostics && cached.places.isNotEmpty) {
+      MapDiagnostics.log(
+        'suggest cache ${cached.exact ? "exact" : "partial"} ${MapDiagnostics.ms - began}',
+      );
+    }
     if (!searching) return;
     debounce = Timer(immediate ? Duration.zero : delay, () async {
       try {
@@ -1269,6 +1312,15 @@ class _MapPreviewState extends State<MapPreview>
         if (!mounted || revision != id) return;
         searching = false;
         suggestions = results;
+        if (mapDiagnostics) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && revision == id) {
+              MapDiagnostics.log(
+                'suggest displayed ${MapDiagnostics.ms - began}',
+              );
+            }
+          });
+        }
         searchMessage = results.isEmpty
             ? 'No matches in the Philippines.'
             : null;
@@ -1404,14 +1456,14 @@ class _MapPreviewState extends State<MapPreview>
     map.move(map.camera.center, map.camera.zoom + delta);
   }
 
-  Widget sheet() {
+  Widget sheet({bool embedded = false}) {
     final p = fix?.position;
     final status = locating
         ? 'Finding your location…'
         : p != null
         ? 'Last fix ±${p.accuracy.ceil()} m · Tap recenter to refresh'
         : fix?.detail ?? 'Tap recenter for your location.';
-    return panel([
+    final children = <Widget>[
       if (client.key.isEmpty)
         const Text(
           'Map setup required · Geoapify key missing',
@@ -1474,8 +1526,46 @@ class _MapPreviewState extends State<MapPreview>
           'Choose a destination to see travel times and environmental estimates.',
           style: bodyStyle,
         ),
+        const SizedBox(height: 10),
+        assistance(pins),
       ],
-    ], padding: 14);
+    ];
+    return embedded
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          )
+        : panel(children, padding: 14);
+  }
+
+  double previewHeight(double height) => math.min(
+    height * .66,
+    height * .58 + (mode == TravelMode.motorcycle ? 58 : 20),
+  );
+
+  Widget routeSheet(RouteChoices options, double height) {
+    return EnvironmentSheet(
+      key: ObjectKey(options),
+      initialHeight: previewHeight(height),
+      builder: (toggle, expand) => ValueListenableBuilder<ComparisonData>(
+        valueListenable: comparisons,
+        builder: (_, data, _) {
+          final samples = data.rows.elementAtOrNull(options.fastest)?.samples;
+          final page = samples
+              ?.where((s) => s.group == PlaceGroup.assistance)
+              .firstOrNull;
+          return RouteComparison(
+            options: options,
+            data: data,
+            select: (i) => chooseRoute(options, i),
+            toggleSheet: toggle,
+            expandSheet: expand,
+            controls: sheet(embedded: true),
+            assistance: assistance(page),
+          );
+        },
+      ),
+    );
   }
 
   void notice(String text) =>
@@ -1652,10 +1742,11 @@ class _MapPreviewState extends State<MapPreview>
                         ),
                     ],
                   ),
-                  if (!compact ||
-                      selected != null &&
-                          box.maxHeight > 180 &&
-                          !focus.hasFocus)
+                  if ((choices == null || nav != null) &&
+                      (!compact ||
+                          selected != null &&
+                              box.maxHeight > 180 &&
+                              !focus.hasFocus))
                     Positioned(
                       left: 16,
                       right: 16,
@@ -1665,7 +1756,7 @@ class _MapPreviewState extends State<MapPreview>
                           maxHeight:
                               box.maxHeight *
                               (selected == null
-                                  ? .39
+                                  ? .45
                                   : nav == null
                                   ? .53
                                   : .45),
@@ -1704,6 +1795,17 @@ class _MapPreviewState extends State<MapPreview>
                           }),
                         ],
                       ),
+                    ),
+                  if (choices != null &&
+                      nav == null &&
+                      !focus.hasFocus &&
+                      box.maxHeight > 180)
+                    Positioned.fill(
+                      left: 16,
+                      right: 16,
+                      top: 82,
+                      bottom: 12,
+                      child: routeSheet(choices!, box.maxHeight),
                     ),
                   Positioned(
                     // Keep the editable state when the keyboard hides the sheet.

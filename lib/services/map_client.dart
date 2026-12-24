@@ -199,7 +199,16 @@ class MapBudget {
     bool tile,
     bool Function() cancelled, {
     bool place = false,
+    bool Function()? background,
   }) async {
+    // Background samples wait outside the queue so a new foreground
+    // search can take the next slot. Bound deferrals to avoid starvation.
+    for (var i = 0; i < 3 && background?.call() == true; i++) {
+      final tail = _searches;
+      await tail;
+      if (cancelled()) throw http.RequestAbortedException();
+      if (identical(tail, _searches)) break;
+    }
     final slot = Completer<void>();
     final previous = tile ? _tiles : _searches;
     if (tile) {
@@ -308,7 +317,23 @@ class MapClient extends http.BaseClient {
     }
   }
 
-  Future<http.StreamedResponse> _send(http.BaseRequest request) async {
+  Future<http.StreamedResponse> sendPlaces(
+    Uri url,
+    Future<void> abort,
+    bool Function() interactive,
+  ) => _send(
+    http.AbortableRequest('GET', url, abortTrigger: abort),
+    interactive: interactive,
+  );
+
+  Future<http.StreamedResponse> _send(
+    http.BaseRequest request, {
+    bool Function()? interactive,
+  }) async {
+    if (_closed) throw http.RequestAbortedException();
+    if (offline.value) {
+      throw const MapFailure('Offline · Map data unavailable.');
+    }
     final url = request.url;
     final tile = url.host == 'maps.geoapify.com';
     if (key.isEmpty ||
@@ -322,11 +347,15 @@ class MapClient extends http.BaseClient {
     var obsolete = false;
     abort?.then((_) => obsolete = true);
     bool cancelled() => _closed || obsolete || offline.value;
+    final place = url.path == '/v2/places';
+    final elapsed = place ? (Stopwatch()..start()) : null;
     for (var attempt = 0; ; attempt++) {
       final queued = mapDiagnostics ? MapDiagnostics.ms : 0;
-      final id = mapDiagnostics && tile
+      final id = !mapDiagnostics
+          ? 0
+          : tile
           ? MapDiagnostics.tileId(url.toString())
-          : 0;
+          : MapDiagnostics.nextSearchId();
       int? started;
       // Retries pass through the same quota and spacing as first attempts.
       final slot = Completer<void>();
@@ -345,9 +374,18 @@ class MapClient extends http.BaseClient {
 
       abort?.then((_) => cancel());
       try {
-        await budget.reserve(tile, cancelled, place: url.path == '/v2/places');
+        await budget.reserve(
+          tile,
+          cancelled,
+          place: place,
+          background: interactive == null ? null : () => !interactive(),
+        );
+        if (cancelled()) throw http.RequestAbortedException();
         if (mapDiagnostics) {
           started = MapDiagnostics.ms;
+          if (!tile) {
+            MapDiagnostics.log('request $id ${place ? "places" : "suggest"}');
+          }
           MapDiagnostics.log(
             'start $id $attempt ${started - queued} ${_activeTiles.length} ${budget.credits}',
           );
@@ -388,7 +426,14 @@ class MapClient extends http.BaseClient {
           MapDiagnostics.log('end $id $reason ${MapDiagnostics.ms - started}');
         }
         if (cancelled()) throw http.RequestAbortedException();
-        if (url.path == '/v2/places' ||
+        // Retry one quick transient failure for a user waiting on Places.
+        // Never double the full timeout or retry denials, invalid data or TLS.
+        final retryPlace =
+            place &&
+            interactive?.call() == true &&
+            elapsed!.elapsed < const Duration(seconds: 4) &&
+            (error is SocketException || error is _ServerUnavailable);
+        if ((place && !retryPlace) ||
             error is HandshakeException ||
             attempt >= (tile ? 2 : 1)) {
           throw _transportFailure(error, tile);
@@ -432,10 +477,16 @@ class MapClient extends http.BaseClient {
       authenticated.headers.remove('if-none-match');
       authenticated.headers.remove('if-modified-since');
     }
+    final sent = mapDiagnostics ? MapDiagnostics.ms : 0;
     final transport = original.path == '/v2/places'
         ? _placesTransport
         : _transport;
     final response = await transport.send(authenticated);
+    if (mapDiagnostics && !tile) {
+      MapDiagnostics.log(
+        'headers ${original.path == "/v2/places" ? "places" : "suggest"} ${MapDiagnostics.ms - sent}',
+      );
+    }
     if (response.statusCode != 200 && response.statusCode != 304) {
       if (mapDiagnostics) MapDiagnostics.log('http ${response.statusCode}');
       final status = response.statusCode;

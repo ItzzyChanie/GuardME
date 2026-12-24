@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'map_client.dart';
+import 'map_diagnostics.dart';
 import 'route_model.dart';
 
 enum PlaceGroup {
@@ -70,9 +70,9 @@ class PlaceSample {
   final List<Facility> items;
   final bool incomplete;
   static const source = 'Geoapify Places v2 · © OpenStreetMap contributors';
+  static const lifetime = Duration(minutes: 15);
   bool stale(DateTime now) =>
-      now.isBefore(acquired) ||
-      now.difference(acquired) >= const Duration(minutes: 15);
+      now.isBefore(acquired) || now.difference(acquired) >= lifetime;
 }
 
 String? _field(dynamic v) =>
@@ -185,6 +185,26 @@ PlaceSample parsePlaces(
   );
 }
 
+// Interactive and route consumers can share one transport. Dismissing
+// the sheet must not abort an in-progress route sample.
+class _PageLoad {
+  final stop = Completer<void>();
+  late final Future<PlaceSample> result;
+  bool shared = false;
+  int users = 0;
+  void join(Future<void>? cancel) {
+    if (cancel == null) {
+      shared = true;
+      return;
+    }
+    users++;
+    cancel.then((_) {
+      users--;
+      if (!shared && users == 0 && !stop.isCompleted) stop.complete();
+    });
+  }
+}
+
 // Map-session only. Retain normalized records, never response bodies or route history.
 class Places {
   Places(this.client, {this.limit = 16, DateTime Function()? clock})
@@ -194,10 +214,13 @@ class Places {
   final DateTime Function() now;
   final cache = <PlaceSample>[];
   final _pending =
-      <({LatLng center, int radius, PlaceGroup group}), Future<PlaceSample>>{};
-  final _stop = Completer<void>();
+      <({LatLng center, int radius, PlaceGroup group}), _PageLoad>{};
+  bool _closed = false;
   void close() {
-    if (!_stop.isCompleted) _stop.complete();
+    _closed = true;
+    for (final load in _pending.values) {
+      if (!load.stop.isCompleted) load.stop.complete();
+    }
     cache.clear();
   }
 
@@ -219,15 +242,20 @@ class Places {
     PlaceGroup group, {
     int radius = 1000,
     bool refresh = false,
+    Future<void>? cancel,
   }) async {
-    if (!usablePoint(point) ||
-        ![1000, 3000].contains(radius) ||
-        _stop.isCompleted) {
+    if (!usablePoint(point) || ![1000, 3000].contains(radius) || _closed) {
       throw const MapFailure('Invalid nearby search.');
     }
     bool matches(LatLng p, PlaceGroup g, int r) =>
         g == group && radius == r && meters(p, point) < 100;
+    final began = mapDiagnostics ? MapDiagnostics.ms : 0;
     final hit = cached(point, group, radius);
+    if (mapDiagnostics) {
+      MapDiagnostics.log(
+        'places cache ${hit != null ? "hit" : "miss"} ${MapDiagnostics.ms - began}',
+      );
+    }
     if (client.offline.value) {
       if (hit != null) return hit;
       throw const MapFailure(
@@ -239,14 +267,19 @@ class Places {
       return hit;
     }
     for (final e in _pending.entries) {
-      if (matches(e.key.center, e.key.group, e.key.radius)) return e.value;
+      if (!e.value.stop.isCompleted &&
+          matches(e.key.center, e.key.group, e.key.radius)) {
+        e.value.join(cancel);
+        return e.value.result;
+      }
     }
     final key = (center: point, radius: radius, group: group);
-    final task = _load(point, group, radius);
-    _pending[key] = task;
+    final load = _PageLoad()..join(cancel);
+    load.result = _load(point, group, radius, load);
+    _pending[key] = load;
     try {
-      final s = await task;
-      if (!_stop.isCompleted && limit > 0) {
+      final s = await load.result;
+      if (!_closed && !load.stop.isCompleted && limit > 0) {
         cache.removeWhere((s) => matches(s.center, s.group, s.radius));
         cache.add(s);
         while (cache.length > limit) {
@@ -255,11 +288,16 @@ class Places {
       }
       return s;
     } finally {
-      _pending.remove(key);
+      if (identical(_pending[key], load)) _pending.remove(key);
     }
   }
 
-  Future<PlaceSample> _load(LatLng p, PlaceGroup group, int radius) async {
+  Future<PlaceSample> _load(
+    LatLng p,
+    PlaceGroup group,
+    int radius,
+    _PageLoad load,
+  ) async {
     final xy =
         '${p.longitude.toStringAsFixed(5)},${p.latitude.toStringAsFixed(5)}';
     final uri = Uri.https('api.geoapify.com', '/v2/places', {
@@ -269,16 +307,18 @@ class Places {
       'limit': '20',
     });
     try {
-      final response = await client.send(
-        http.AbortableRequest('GET', uri, abortTrigger: _stop.future),
+      final response = await client.sendPlaces(
+        uri,
+        load.stop.future,
+        () => load.users > 0,
       );
-      return parsePlaces(
-        await response.stream.toBytes(),
-        p,
-        radius,
-        group,
-        now().toUtc(),
-      );
+      final bytes = await response.stream.toBytes();
+      final began = mapDiagnostics ? MapDiagnostics.ms : 0;
+      final page = parsePlaces(bytes, p, radius, group, now().toUtc());
+      if (mapDiagnostics) {
+        MapDiagnostics.log('places parse ${MapDiagnostics.ms - began}');
+      }
+      return page;
     } on MapFailure {
       rethrow;
     } catch (_) {

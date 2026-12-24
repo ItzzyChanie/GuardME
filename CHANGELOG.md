@@ -1,5 +1,10 @@
 # GuardME changelog
 
+## Parts 5F and 5F.1 — Accepted 24 December 2026
+
+- The owner accepted the floating environmental sheet and search improvements after confirming faster searches on the Vivo V2061.
+- Flutter analysis passed and all 227 tests passed. The [acceptance report](GuardME_Part5F_Report.md) records device timings and the deferred active navigation check. Recovery tag `part-5f-accepted`.
+
 ## Part 5E — Accepted 24 December 2026
 
 - The owner accepted the environmental estimates, route comparison and UI refinements, including score colors, daily tips and navigation changes.

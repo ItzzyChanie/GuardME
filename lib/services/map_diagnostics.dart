@@ -5,6 +5,8 @@ import 'package:flutter_map/flutter_map.dart';
 const mapDiagnostics = bool.fromEnvironment('GUARDME_MAP_DIAGNOSTICS');
 
 class MapDiagnostics {
+  static int _sequence = 0;
+  static int nextSearchId() => --_sequence;
   static final _clock = Stopwatch()..start();
   static int get ms => _clock.elapsedMilliseconds;
   static final _ids = <String, int>{};

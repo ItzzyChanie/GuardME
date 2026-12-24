@@ -52,10 +52,16 @@ class RouteComparison extends StatefulWidget {
     required this.options,
     required this.data,
     required this.select,
+    this.toggleSheet,
+    this.expandSheet,
+    this.controls,
+    this.assistance,
   }) : super(key: ObjectKey(options));
   final RouteChoices options;
   final ComparisonData data;
   final ValueChanged<int> select;
+  final VoidCallback? toggleSheet, expandSheet;
+  final Widget? controls, assistance;
 
   @override
   State<RouteComparison> createState() => _RouteComparisonState();
@@ -117,7 +123,7 @@ class _RouteComparisonState extends State<RouteComparison> {
     final points = score?.points;
     final palette = points == null ? null : scorePalette(points);
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: palette?.tint ?? soft,
         borderRadius: BorderRadius.circular(18),
@@ -128,23 +134,51 @@ class _RouteComparisonState extends State<RouteComparison> {
         children: [
           Row(
             children: [
-              const Expanded(
-                child: Text('Environmental safety estimate', style: labelStyle),
+              Expanded(
+                child: Text(
+                  'Environmental safety estimate',
+                  style: labelStyle.copyWith(color: ink),
+                ),
               ),
               if (points != null) ...[
                 const SizedBox(width: 8),
-                Text(
-                  '$points/100',
-                  style: titleStyle.copyWith(
-                    color: palette!.ink,
-                    fontWeight: FontWeight.w800,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 3,
+                    ),
+                    child: Text(
+                      '$points/100',
+                      style: titleStyle.copyWith(
+                        fontSize: 17,
+                        color: palette!.ink,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
               ],
             ],
           ),
           if (points != null)
-            meter(points, 'Estimated environmental score', palette!.fill)
+            Stack(
+              children: [
+                meter(points, 'Estimated environmental score', palette!.fill),
+                if (pending)
+                  const Positioned.fill(
+                    child: LinearProgressIndicator(
+                      color: Colors.white54,
+                      backgroundColor: Colors.transparent,
+                      borderRadius: BorderRadius.all(Radius.circular(8)),
+                    ),
+                  ),
+              ],
+            )
           else
             Text(
               pending
@@ -152,25 +186,6 @@ class _RouteComparisonState extends State<RouteComparison> {
                   : 'Safety score unavailable · Too little road data.',
               style: bodyStyle,
             ),
-          if (score != null) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                badge(score.period, color: muted),
-                badge('Data support ${score.support}%', color: muted),
-              ],
-            ),
-            if (pending)
-              const Text(
-                'Preliminary · Checking nearby places and road details…',
-                style: bodyStyle,
-              ),
-          ],
-          const Text(
-            'An estimate only. It cannot guarantee personal safety.',
-            style: bodyStyle,
-          ),
         ],
       ),
     );
@@ -270,11 +285,42 @@ class _RouteComparisonState extends State<RouteComparison> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
       children: [
-        summary(score),
+        if (widget.toggleSheet == null)
+          summary(score)
+        else
+          InkWell(
+            onTap: widget.toggleSheet,
+            borderRadius: BorderRadius.circular(18),
+            child: summary(score),
+          ),
+        ?widget.controls,
+        if (score != null) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              badge(score.period, color: muted),
+              badge('Data support ${score.support}%', color: muted),
+            ],
+          ),
+          if (pending)
+            const Text(
+              'Preliminary · Checking nearby places and road details…',
+              style: bodyStyle,
+            ),
+        ],
+        const Text(
+          'An estimate only. It cannot guarantee personal safety.',
+          style: bodyStyle,
+        ),
+        ?widget.assistance,
         OutlinedButton.icon(
           icon: Icon(open ? Icons.expand_less : Icons.expand_more),
           label: Text(single ? 'Road data coverage' : 'Compare routes'),
-          onPressed: () => setState(() => open = !open),
+          onPressed: () {
+            setState(() => open = !open);
+            if (open) widget.expandSheet?.call();
+          },
         ),
         if (open) ...[
           if (ranked)

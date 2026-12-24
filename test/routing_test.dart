@@ -297,6 +297,17 @@ void main() {
     expect(find.text('Start navigation'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     expect(state.environment.value.route.trip.to, finish);
+    final sheet = find.byKey(const ValueKey('environment-panel'));
+    final initial = tester.getSize(sheet).height;
+    await tester.tap(find.byKey(const ValueKey('environment-handle')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sheet).height, greaterThan(initial));
+    await tester.ensureVisible(find.text('Road data coverage'));
+    await tester.tap(find.text('Road data coverage'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Surface ·'), findsOneWidget);
+    expect(state.nav, isNull);
+    expect(api.calls, [TravelMode.walking]);
     await tester.pumpWidget(const SizedBox());
     await gps.stream.close();
   });
@@ -349,6 +360,7 @@ void main() {
     expect(api.calls, TravelMode.values);
     await tester.tap(find.text('Start navigation'));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('environment-panel')), findsNothing);
     expect(gps.stream.hasListener, isTrue);
     final arrow = find.byKey(const ValueKey('phone-heading-arrow'));
     expect(arrow, findsNothing);

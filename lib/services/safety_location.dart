@@ -86,6 +86,7 @@ class SavedOnlyProvider extends LocationProvider {
 // usable fix, on cancellation, or at the overall deadline.
 class SafetyLocation {
   SafetyLocation({
+    this.onDevicePosition,
     this.provider = const LocationProvider(),
     this.store,
     this.budget = const Duration(seconds: 6),
@@ -96,6 +97,9 @@ class SafetyLocation {
   }) : now = now ?? DateTime.now;
   final LastKnownLocationStore? store;
   final LocationProvider provider;
+  // Optional early observation after service and permission checks. The
+  // normal live result, fallback selection and deadline remain independent.
+  final void Function(Position)? onDevicePosition;
   int? _generation;
   bool _cancelled = false;
   String _source = 'android';
@@ -267,7 +271,10 @@ class SafetyLocation {
   Future<void> _readCache() async {
     try {
       final p = await provider.last();
-      if (!_result.isCompleted && p != null) _remember(p);
+      if (!_result.isCompleted && p != null) {
+        _remember(p);
+        if (identical(_cache, p)) onDevicePosition?.call(p);
+      }
     } catch (_) {
       // Last-known location is optional.
     } finally {

@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../services/map_diagnostics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -143,7 +145,21 @@ class _NearbyState extends State<Nearby> {
   late PlaceGroup group = sample?.group ?? PlaceGroup.assistance;
   late Kind? kind = widget.kind;
   bool busy = false;
-  bool refreshing = false;
+  bool findingGps = false;
+  Completer<void>? _cancel;
+  void stopSearch() {
+    searchId++;
+    _cancel?.complete();
+    _cancel = null;
+    busy = findingGps = false;
+  }
+
+  @override
+  void dispose() {
+    stopSearch();
+    super.dispose();
+  }
+
   int searchId = 0;
   void switchGroup(PlaceGroup next) {
     if (next == group) return;
@@ -152,8 +168,7 @@ class _NearbyState extends State<Nearby> {
         ? null
         : widget.places.cached(area.center, next, area.radius);
     setState(() {
-      searchId++;
-      busy = refreshing = false;
+      stopSearch();
       group = next;
       sample = cached;
       kind = null;
@@ -168,15 +183,24 @@ class _NearbyState extends State<Nearby> {
     int radius = 1000,
     bool refresh = false,
   }) async {
+    if (busy) return;
+    final began = mapDiagnostics ? MapDiagnostics.ms : 0;
+    final cancel = _cancel = Completer<void>();
     final id = ++searchId;
     setState(() {
       busy = true;
-      refreshing = refresh;
+      findingGps = point == null;
       error = null;
     });
     try {
-      point ??= await widget.gps();
-      if (!mounted || id != searchId) return;
+      if (point == null) {
+        point = await widget.gps();
+        if (!mounted || id != searchId) return;
+        if (mapDiagnostics) {
+          MapDiagnostics.log('nearby gps ${MapDiagnostics.ms - began}');
+        }
+        setState(() => findingGps = false);
+      }
       if (point == null) {
         throw const MapFailure('No recent GPS fix. Try map center.');
       }
@@ -185,17 +209,28 @@ class _NearbyState extends State<Nearby> {
         group,
         radius: radius,
         refresh: refresh,
+        cancel: cancel.future,
       );
       if (!mounted || id != searchId) return;
       lastArea = sample = result;
       kind = null;
       widget.publish(result, null);
+      if (mapDiagnostics) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && id == searchId) {
+            MapDiagnostics.log('nearby displayed ${MapDiagnostics.ms - began}');
+          }
+        });
+      }
     } catch (e) {
       if (mounted && id == searchId) {
         error = e is MapFailure ? e.message : 'Nearby search unavailable.';
       }
     } finally {
-      if (mounted && id == searchId) setState(() => busy = refreshing = false);
+      if (mounted && id == searchId) {
+        _cancel = null;
+        setState(() => busy = findingGps = false);
+      }
     }
   }
 
@@ -264,15 +299,30 @@ class _NearbyState extends State<Nearby> {
             ),
             if (busy) ...[
               const LinearProgressIndicator(),
-              Text(
-                refreshing
-                    ? 'Refreshing · Showing earlier results'
-                    : 'Searching nearby…',
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      findingGps
+                          ? (s == null
+                                ? 'Finding GPS…'
+                                : 'Finding GPS · Showing earlier results')
+                          : s == null
+                          ? 'Searching nearby…'
+                          : 'Refreshing · Showing earlier results',
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Cancel search',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(stopSearch),
+                  ),
+                ],
               ),
             ],
             if (error != null)
               Text('${error!}${s == null ? "" : " Showing earlier results."}'),
-            if (s != null && (!busy || refreshing)) ...[
+            if (s != null) ...[
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
