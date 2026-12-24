@@ -513,7 +513,7 @@ void main() {
       gps.access = LocationPermission.deniedForever;
       await recenter();
       expect(find.text('Location permission blocked.'), findsOneWidget);
-      expect(find.text('Environmental score unavailable'), findsOneWidget);
+      expect(find.text('Compare routes'), findsOneWidget);
     },
   );
 }

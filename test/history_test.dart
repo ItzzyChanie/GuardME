@@ -124,7 +124,6 @@ void main() {
               contacts: () {},
               count: 0,
               tips: () {},
-              alternate: false,
             ),
           ),
         ),

@@ -17,16 +17,12 @@ class MorePage extends StatelessWidget {
     required this.automatic,
     required this.save,
     required this.select,
-    required this.alternate,
-    required this.changeHome,
   });
   final SafetySettings Function() settings;
   final LastKnownLocationStore locationStore;
   final AutomaticLocation automatic;
   final Future<void> Function(SafetySettings) save;
   final ValueChanged<int> select;
-  final bool alternate;
-  final VoidCallback changeHome;
   @override
   Widget build(BuildContext context) {
     void account(AccountScreen screen) =>
@@ -39,7 +35,7 @@ class MorePage extends StatelessWidget {
       Widget? trailing,
       String? subtitle,
     }) => Padding(
-      padding: const EdgeInsets.only(bottom: 5),
+      padding: const EdgeInsets.only(bottom: 10),
       child: panel(
         [
           ListTile(
@@ -80,6 +76,19 @@ class MorePage extends StatelessWidget {
         const SizedBox(height: 24),
         entry(Icons.menu_book, 'Safety Guides', () => select(3), color: blue),
         entry(
+          Icons.lock_outline,
+          'Settings',
+          () => openPage(
+            context,
+            SettingsPage(
+              settings: settings,
+              save: save,
+              locationStore: locationStore,
+              automatic: automatic,
+            ),
+          ),
+        ),
+        entry(
           Icons.person_outline,
           'Profile',
           () => account(AccountScreen.login),
@@ -105,20 +114,6 @@ class MorePage extends StatelessWidget {
           subtitle: 'English (US)',
           trailing: const Icon(Icons.expand_more),
         ),
-        entry(
-          Icons.lock_outline,
-          'Settings',
-          () => openPage(
-            context,
-            SettingsPreview(
-              select: select,
-              settings: settings,
-              save: save,
-              locationStore: locationStore,
-              automatic: automatic,
-            ),
-          ),
-        ),
         const Divider(height: 24),
         entry(
           Icons.logout,
@@ -134,30 +129,6 @@ class MorePage extends StatelessWidget {
             style: bodyStyle,
             textAlign: TextAlign.center,
           ),
-        ),
-        const SizedBox(height: 28),
-        const Text('Design previews', style: titleStyle),
-        const SizedBox(height: 12),
-        entry(
-          Icons.view_carousel_outlined,
-          'Onboarding',
-          () => openPage(context, const OnboardingPreview()),
-        ),
-        entry(Icons.login, 'Login', () => account(AccountScreen.login)),
-        entry(
-          Icons.person_add_alt,
-          'Registration',
-          () => account(AccountScreen.registration),
-        ),
-        entry(
-          Icons.login,
-          'Login variant',
-          () => account(AccountScreen.alternate),
-        ),
-        entry(
-          Icons.home_outlined,
-          alternate ? 'Original Home' : 'Alternate Home',
-          changeHome,
         ),
       ],
     );
@@ -377,20 +348,18 @@ class SosWidgetSettings extends StatelessWidget {
   );
 }
 
-class SettingsPreview extends StatelessWidget {
-  const SettingsPreview({
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({
     super.key,
     required this.settings,
     required this.locationStore,
     required this.automatic,
     required this.save,
-    required this.select,
   });
   final SafetySettings Function() settings;
   final LastKnownLocationStore locationStore;
   final AutomaticLocation automatic;
   final Future<void> Function(SafetySettings) save;
-  final ValueChanged<int> select;
   @override
   Widget build(BuildContext context) {
     Widget group(String name, IconData icon) => Padding(
@@ -414,14 +383,6 @@ class SettingsPreview extends StatelessWidget {
           photo('logo', size: 32),
           const SizedBox(width: 16),
         ],
-      ),
-      bottomNavigationBar: GuardNavigation(
-        index: 4,
-        compact: true,
-        select: (i) {
-          Navigator.pop(context);
-          select(i);
-        },
       ),
       body: SafeArea(
         child: ListView(

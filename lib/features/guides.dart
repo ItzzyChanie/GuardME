@@ -88,8 +88,12 @@ class _GuidesState extends State<Guides> {
               Text(item.$2, style: titleStyle),
               const SizedBox(height: 6),
               Text(item.$3, style: bodyStyle),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              const SizedBox(height: 14),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   Icon(item.$4, size: 46, color: item.$5.withValues(alpha: .2)),
                   FilledButton(
@@ -107,6 +111,7 @@ class _GuidesState extends State<Guides> {
         )) ...[
           const SizedBox(height: 28),
           Row(
+            spacing: 8,
             children: [
               Expanded(child: Text(group.key.toUpperCase(), style: labelStyle)),
               TextButton(

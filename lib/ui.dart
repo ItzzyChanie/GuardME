@@ -82,6 +82,7 @@ Widget tileIcon(IconData icon, {Color color = blue, double radius = 14}) =>
     );
 
 Widget section(String text, {Widget? action}) => Row(
+  spacing: 10,
   children: [
     Expanded(child: Text(text, style: titleStyle)),
     ?action,
@@ -122,15 +123,9 @@ Future<void> openPage(BuildContext context, Widget page) =>
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
 
 class GuardNavigation extends StatelessWidget {
-  const GuardNavigation({
-    super.key,
-    required this.index,
-    required this.select,
-    this.compact = false,
-  });
+  const GuardNavigation({super.key, required this.index, required this.select});
   final int index;
   final ValueChanged<int> select;
-  final bool compact;
   static const items = [
     ('Home', Icons.home_outlined, Icons.home),
     ('Map', Icons.map_outlined, Icons.map),
@@ -150,32 +145,39 @@ class GuardNavigation extends StatelessWidget {
         child: Row(
           children: [
             for (final (i, item) in items.indexed)
-              if (!compact || i != 3)
-                Expanded(
-                  child: Semantics(
-                    selected: index == i,
-                    button: true,
-                    child: InkWell(
-                      onTap: () => select(i),
-                      borderRadius: BorderRadius.circular(28),
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
-                        padding: const EdgeInsets.symmetric(vertical: 7),
-                        decoration: BoxDecoration(
-                          color: index == i ? violet : null,
-                          borderRadius: BorderRadius.circular(30),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              index == i ? item.$3 : item.$2,
-                              color: index == i ? Colors.white : muted,
-                              size: 23,
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
+              Expanded(
+                child: Semantics(
+                  selected: index == i,
+                  button: true,
+                  child: InkWell(
+                    onTap: () => select(i),
+                    borderRadius: BorderRadius.circular(28),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      curve: Curves.easeOut,
+                      margin: const EdgeInsets.symmetric(horizontal: 2),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 7,
+                        horizontal: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: index == i ? violet : null,
+                        borderRadius: BorderRadius.circular(30),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            index == i ? item.$3 : item.$2,
+                            color: index == i ? Colors.white : muted,
+                            size: 23,
+                          ),
+                          const SizedBox(height: 3),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
                               item.$1,
+                              maxLines: 1,
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 11,
@@ -183,12 +185,13 @@ class GuardNavigation extends StatelessWidget {
                                 color: index == i ? Colors.white : muted,
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
+              ),
           ],
         ),
       ),

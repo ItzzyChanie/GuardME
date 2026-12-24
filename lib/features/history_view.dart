@@ -94,13 +94,16 @@ void _details(BuildContext context, String id) {
         if (e == null) return const SizedBox.shrink();
         return ListView(
           shrinkWrap: true,
-          padding: gutter,
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
           children: [
             Text('${e.method} SOS', style: titleStyle),
+            const SizedBox(height: 4),
             Text(e.created.toString().split('.').first, style: bodyStyle),
             const SizedBox(height: 16),
             Text(e.test ? 'Test Mode' : 'Production', style: labelStyle),
+            const SizedBox(height: 4),
             Text(e.status, style: titleStyle),
+            const SizedBox(height: 12),
             Text(
               'Countdown · ${e.data["countdownComplete"]
                   ? "Completed"
@@ -108,12 +111,14 @@ void _details(BuildContext context, String id) {
                   ? "Active"
                   : "Incomplete"}',
             ),
+            const SizedBox(height: 6),
             Text('Location · ${e.data["location"]}'),
-            const Divider(),
+            const Divider(height: 28),
             Text(
               'SMS · ${e.sent} sent · ${e.delivered} confirmed delivered',
               style: labelStyle,
             ),
+            const SizedBox(height: 6),
             if (e.recipients.isEmpty) const Text('No recorded submission'),
             for (final (index, row) in e.recipients.indexed)
               Padding(
@@ -178,6 +183,7 @@ class _EmergencyHistoryPageState extends State<EmergencyHistoryPage> {
                 if (i == 0) {
                   return Wrap(
                     spacing: 8,
+                    runSpacing: 6,
                     children: [
                       PopupMenuButton<String>(
                         onSelected: (v) =>

@@ -347,6 +347,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                     color: theme.colorScheme.primary,
                   ),
                 ),
+                const SizedBox(height: 6),
                 Text(
                   !sos.active && !pending
                       ? 'Emergency options'
@@ -421,6 +422,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                     }, style: theme.textTheme.titleMedium),
                   ),
                   if (sos.sms.outcomes.isNotEmpty) ...[
+                    const SizedBox(height: 10),
                     Text(
                       'SMS sent to ${sos.sms.outcomes.where((r) => r.sent).length} of ${alert?.recipients.length} contacts. Delivery confirmed for ${sos.sms.outcomes.where((r) => r.delivered).length}.',
                     ),

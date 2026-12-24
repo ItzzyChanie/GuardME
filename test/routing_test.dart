@@ -324,6 +324,20 @@ void main() {
     final dynamic state = tester.state(find.byType(MapPreview));
     state.select((label: 'Test destination', point: finish));
     await tester.pumpAndSettle();
+    final modes = [
+      for (final mode in TravelMode.values)
+        tester.getRect(
+          find
+              .ancestor(
+                of: find.text(mode.label),
+                matching: find.byType(InkWell),
+              )
+              .first,
+        ),
+    ];
+    for (var i = 1; i < modes.length; i++) {
+      expect(modes[i].left - modes[i - 1].right, greaterThanOrEqualTo(8));
+    }
     await tester.tap(find.text('Motorcycle'));
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('Start navigation'), findsNothing);

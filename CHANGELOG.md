@@ -1,5 +1,10 @@
 # GuardME changelog
 
+## Part 5E — Accepted 24 December 2026
+
+- The owner accepted the environmental estimates, route comparison and UI refinements, including score colors, daily tips and navigation changes.
+- Flutter analysis passed and all 218 Flutter tests passed. The [acceptance report](GuardME_Part5E_Report.md) records the tested Vivo V2061 release and the limits of the estimates. Recovery tag `part-5e-accepted`.
+
 ## Part 5D — Accepted 23 December 2026
 
 - The owner accepted nearby facility search, environmental data collection, heading improvements and limited offline support on the Vivo V2061. All 206 Flutter tests passed.

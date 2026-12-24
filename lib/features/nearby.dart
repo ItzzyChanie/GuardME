@@ -70,6 +70,7 @@ Future<Facility?> placeInfo(
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(22),
       child: Column(
+        spacing: 8,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -205,6 +206,7 @@ class _NearbyState extends State<Nearby> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(18),
         child: Column(
+          spacing: 8,
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -221,7 +223,8 @@ class _NearbyState extends State<Nearby> {
               ],
             ),
             Wrap(
-              spacing: 6,
+              spacing: 10,
+              runSpacing: 6,
               children: [
                 for (final g in PlaceGroup.values)
                   ChoiceChip(
@@ -241,6 +244,8 @@ class _NearbyState extends State<Nearby> {
               ),
             ),
             Wrap(
+              spacing: 8,
+              runSpacing: 4,
               children: [
                 TextButton(
                   onPressed: busy ? null : () => search(null),
@@ -269,6 +274,8 @@ class _NearbyState extends State<Nearby> {
               Text('${error!}${s == null ? "" : " Showing earlier results."}'),
             if (s != null && (!busy || refreshing)) ...[
               Wrap(
+                spacing: 8,
+                runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
@@ -319,6 +326,7 @@ class _NearbyState extends State<Nearby> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
+                    spacing: 8,
                     children: [
                       for (final k in <Kind?>{
                         null,

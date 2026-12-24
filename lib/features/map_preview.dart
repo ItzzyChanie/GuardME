@@ -16,6 +16,7 @@ import '../services/map_diagnostics.dart';
 import '../services/safety_location.dart';
 import '../ui.dart';
 import 'navigation_marker.dart';
+import 'route_comparison.dart';
 import 'nearby.dart';
 import '../services/facilities.dart';
 import '../services/environment.dart';
@@ -117,35 +118,67 @@ class _MapPreviewState extends State<MapPreview>
       origin = saved.routes.current.trip.from;
     });
     frameRoutes();
-    enrich(saved.routes.current);
+    enrich(saved.routes);
   }
 
   final regions = OsmRegions();
   PlaceSample? pins;
   Kind? pinFilter;
   final environment = ValueNotifier<RouteEnvironment?>(null);
+  final comparisons = ValueNotifier<ComparisonData>((
+    rows: const [],
+    pending: true,
+  ));
   Timer? enrichment;
   int analysisId = 0;
 
-  void enrich(RoadRoute route) {
+  void chooseRoute(RouteChoices options, int index) {
+    if (options != choices || nav != null || index == options.selected) return;
+    setState(() => options.selected = index);
+    environment.value = comparisons.value.rows.elementAtOrNull(index);
+  }
+
+  void enrich(RouteChoices options) {
     final id = ++analysisId;
     enrichment?.cancel();
     environment.value = null;
+    final rows = List<RouteEnvironment?>.filled(options.routes.length, null);
+    comparisons.value = (rows: List.of(rows), pending: true);
     bool obsolete() =>
-        !mounted || paused || id != analysisId || choices?.current != route;
+        !mounted || paused || id != analysisId || choices != options;
     enrichment = Timer(const Duration(milliseconds: 800), () async {
       if (obsolete()) return;
-      try {
-        final data = await analyzeRoute(
-          route,
-          client.key.isEmpty ? null : places,
-          obsolete,
-          local: regions.enrich,
-          onProgress: (partial) => environment.value = partial,
-        );
-        if (!obsolete()) environment.value = data;
-      } catch (_) {
-        // Optional data must never modify route or navigation state.
+      Future<void> load(int i) async {
+        void publish(RouteEnvironment? data) {
+          if (obsolete()) return;
+          rows[i] = data;
+          comparisons.value = (rows: List.of(rows), pending: true);
+          environment.value = rows[options.selected];
+        }
+
+        try {
+          // Reuse one midpoint search for all options, even after selection.
+          publish(
+            await analyzeRoute(
+              options.routes[i],
+              i == options.fastest && client.key.isNotEmpty ? places : null,
+              obsolete,
+              local: regions.enrich,
+              onProgress: publish,
+            ),
+          );
+        } catch (_) {
+          publish(null);
+        }
+      }
+
+      final primary = load(options.fastest);
+      for (var i = 0; i < options.routes.length && !obsolete(); i++) {
+        if (i != options.fastest) await load(i);
+      }
+      await primary;
+      if (!obsolete()) {
+        comparisons.value = (rows: List.unmodifiable(rows), pending: false);
       }
     });
   }
@@ -432,7 +465,7 @@ class _MapPreviewState extends State<MapPreview>
           selected!.point,
           for (final r in choices!.routes) ...r.points,
         ],
-        padding: EdgeInsets.fromLTRB(26, 88, 64, h * .45 + 16),
+        padding: EdgeInsets.fromLTRB(26, 88, 64, h * .53 + 16),
         maxZoom: 18,
       ),
     );
@@ -501,7 +534,7 @@ class _MapPreviewState extends State<MapPreview>
         routes: result,
         manual: manual,
       );
-      enrich(result.current);
+      enrich(result);
       origin = result.current.trip.from;
       if (reroute) {
         final replacement = Navigation(result.current)
@@ -737,8 +770,7 @@ class _MapPreviewState extends State<MapPreview>
       onTap: () {
         final index = hits.value?.hitValues.firstOrNull;
         if (nav == null && index != null && choices == options) {
-          setState(() => options.selected = index);
-          enrich(options.current);
+          chooseRoute(options, index);
         }
       },
       child: PolylineLayer<int>(
@@ -763,9 +795,6 @@ class _MapPreviewState extends State<MapPreview>
     );
   }
 
-  String distanceLabel(double m) =>
-      m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1)} km';
-  String timeLabel(double seconds) => '${(seconds / 60).ceil()} min';
   IconData modeIcon(TravelMode value) => switch (value) {
     TravelMode.walking => Icons.directions_walk,
     TravelMode.driving => Icons.directions_car,
@@ -846,6 +875,7 @@ class _MapPreviewState extends State<MapPreview>
     }
     return [
       Row(
+        spacing: 8,
         children: [
           for (final m in TravelMode.values)
             Expanded(
@@ -856,8 +886,12 @@ class _MapPreviewState extends State<MapPreview>
                   borderRadius: BorderRadius.circular(14),
                   onTap: offline ? null : () => switchMode(m),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 7,
+                      horizontal: 3,
+                    ),
                     child: Column(
+                      spacing: 4,
                       children: [
                         Icon(
                           modeIcon(m),
@@ -881,7 +915,9 @@ class _MapPreviewState extends State<MapPreview>
             ),
         ],
       ),
+      const SizedBox(height: 4),
       Row(
+        spacing: 6,
         children: [
           Expanded(
             child: Text(
@@ -933,29 +969,28 @@ class _MapPreviewState extends State<MapPreview>
           ],
         ),
       if (options != null) ...[
+        const SizedBox(height: 6),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
               for (final (i, r) in options.routes.indexed)
                 Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: 10),
                   child: ChoiceChip(
                     selected: i == options.selected,
                     selectedColor: blue.withValues(alpha: .12),
                     showCheckmark: false,
-                    onSelected: (_) {
-                      setState(() => options.selected = i);
-                      enrich(options.current);
-                    },
+                    onSelected: (_) => chooseRoute(options, i),
                     label: Column(
+                      spacing: 3,
                       children: [
                         Text(
                           '${timeLabel(r.seconds)} · ${distanceLabel(r.distance)}',
                           style: labelStyle,
                         ),
                         Text(
-                          '${mode.label} · ${i == options.fastest ? "Fastest" : "Route ${i + 1}"}',
+                          'Route ${i + 1}${i == options.fastest ? " · Fastest" : ""}',
                           style: bodyStyle.copyWith(fontSize: 12),
                         ),
                       ],
@@ -965,33 +1000,33 @@ class _MapPreviewState extends State<MapPreview>
             ],
           ),
         ),
-        if (meters(options.current.points.last, selected!.point) > 15)
+        const SizedBox(height: 10),
+        if (meters(options.current.points.last, selected!.point) > 15) ...[
           Text(
             'Route ends ${distanceLabel(meters(options.current.points.last, selected!.point))} from pin.',
             style: bodyStyle,
           ),
-        if (mode == TravelMode.motorcycle)
+          const SizedBox(height: 8),
+        ],
+        if (mode == TravelMode.motorcycle) ...[
           const Text(
             'Check signs and engine limits. Expressway avoidance is imperfect.',
             style: bodyStyle,
           ),
+          const SizedBox(height: 8),
+        ],
         FilledButton(
           onPressed: locating ? null : startNavigation,
           style: FilledButton.styleFrom(backgroundColor: blue),
           child: Text(locating ? 'Checking GPS…' : 'Start navigation'),
         ),
-        ValueListenableBuilder<RouteEnvironment?>(
-          valueListenable: environment,
-          builder: (_, data, _) => Text(
-            data == null || data.route != options.current
-                ? 'Environmental details unavailable'
-                : 'Surface data · ${(100 * data.coverage("surface")).round()}% of route · ${data.pending
-                          ? "Checking area…"
-                          : data.failures.isEmpty && data.samples.isNotEmpty
-                          ? "Area sampled near midpoint"
-                          : "Limited area data"}'
-                      '${data.localStatus.isEmpty ? "" : "\n${data.localStatus}"}',
-            style: bodyStyle,
+        const SizedBox(height: 12),
+        ValueListenableBuilder<ComparisonData>(
+          valueListenable: comparisons,
+          builder: (_, data, _) => RouteComparison(
+            options: options,
+            data: data,
+            select: (i) => chooseRoute(options, i),
           ),
         ),
       ],
@@ -1073,8 +1108,9 @@ class _MapPreviewState extends State<MapPreview>
       if (nav != null && !nav!.arrived) {
         following = true;
         track();
-      } else if (selected == null || offline) {
-        locate();
+      } else if (nav == null) {
+        if (choices != null) enrich(choices!);
+        if (selected == null || offline) locate();
       }
     }
     if (state == AppLifecycleState.paused) {
@@ -1127,6 +1163,7 @@ class _MapPreviewState extends State<MapPreview>
     directions.close();
     places.close();
     environment.dispose();
+    comparisons.dispose();
     client.close();
     input.dispose();
     _searchVersion.dispose();
@@ -1430,9 +1467,13 @@ class _MapPreviewState extends State<MapPreview>
           ],
         ),
       if (selected == null) ...[
-        const Divider(height: 16),
-        const Text('Environmental score unavailable', style: labelStyle),
-        const Text('No area assessment yet.', style: bodyStyle),
+        const Divider(height: 22),
+        const Text('Compare routes', style: labelStyle),
+        const SizedBox(height: 4),
+        const Text(
+          'Choose a destination to see travel times and environmental estimates.',
+          style: bodyStyle,
+        ),
       ],
     ], padding: 14);
   }
@@ -1622,7 +1663,12 @@ class _MapPreviewState extends State<MapPreview>
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
                           maxHeight:
-                              box.maxHeight * (selected == null ? .39 : .45),
+                              box.maxHeight *
+                              (selected == null
+                                  ? .39
+                                  : nav == null
+                                  ? .53
+                                  : .45),
                         ),
                         child: SingleChildScrollView(child: sheet()),
                       ),

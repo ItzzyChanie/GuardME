@@ -67,8 +67,6 @@ void main() {
     }
 
     await tap('More');
-    await tester.drag(find.byType(ListView), const Offset(0, -430));
-    await tester.pumpAndSettle();
     await tap('Settings');
     const setting = 'Automatic Emergency SMS';
     await tester.scrollUntilVisible(
@@ -88,6 +86,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(storage.settings.smsAuthorized, isTrue);
+    expect(find.text('Home'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tap('Home');
     expect(find.text('Automatic Emergency SMS is disabled.'), findsNothing);
     expect(find.text('1 trusted contact selected.'), findsOneWidget);
@@ -95,7 +96,7 @@ void main() {
     expect(calls, isEmpty);
   });
 
-  testWidgets('preview routes and variants stay local on a compact phone', (
+  testWidgets('settings opens without tabs and More has no design gallery', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 760);
@@ -119,27 +120,26 @@ void main() {
     await tap('Tips');
     expect(find.text('Safety Guides'), findsOneWidget);
     await tap('More');
+    expect(find.text('Settings').hitTestable(), findsOneWidget);
     await tap('Settings');
-    await tap('More');
+    for (final tab in ['Home', 'Map', 'Contacts', 'Tips', 'More']) {
+      expect(find.text(tab), findsNothing);
+    }
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView), const Offset(0, -800));
     await tester.pumpAndSettle();
-    await tap('Onboarding');
-    for (var i = 0; i < 5; i++) {
-      await tap('Next');
+    for (final label in [
+      'Design previews',
+      'Onboarding',
+      'Login',
+      'Login variant',
+      'Registration',
+      'Alternate Home',
+    ]) {
+      expect(find.text(label), findsNothing);
     }
-    await tap('Done');
-    await tap('Login');
-    await tester.drag(find.byType(ListView), const Offset(0, -550));
-    await tester.pumpAndSettle();
-    await tap('Sign Up');
-    expect(find.text('Join GuardME'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tap('Login variant');
-    expect(find.text('Welcome Back'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tap('Alternate Home');
+    await tap('Home');
     expect(find.text('SOS'), findsOneWidget);
     expect(calls, isEmpty);
   });

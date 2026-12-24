@@ -70,6 +70,29 @@ class MainApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: colors,
         fontFamily: 'Plus Jakarta Sans',
+        appBarTheme: const AppBarTheme(scrolledUnderElevation: 0),
+        dialogTheme: const DialogThemeData(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(22)),
+          ),
+          actionsPadding: EdgeInsets.fromLTRB(16, 6, 16, 16),
+        ),
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          clipBehavior: Clip.antiAlias,
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+        ),
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(
             minimumSize: const Size(48, 48),
@@ -90,7 +113,9 @@ class MainApp extends StatelessWidget {
           backgroundColor: Colors.white,
         ),
         inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
       ),
       home: _SafetyHome(storage: storage),
@@ -247,7 +272,6 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
     }
   }
 
-  bool _alternate = false;
   void _select(int tab) => setState(() => _tab = tab);
   void _manageContacts() => _select(2);
 
@@ -314,7 +338,6 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       contacts: _manageContacts,
       count: settings.recipients.length,
       tips: () => _select(3),
-      alternate: _alternate,
     ),
     1 => MapPreview(session: _mapSession),
     2 => ContactsPage(settings: settings, save: _save),
@@ -325,11 +348,6 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       automatic: automatic,
       save: _save,
       select: _select,
-      alternate: _alternate,
-      changeHome: () => setState(() {
-        _alternate = !_alternate;
-        _tab = 0;
-      }),
     ),
   };
 

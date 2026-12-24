@@ -118,6 +118,7 @@ class _ContactsPageState extends State<ContactsPage> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
+                        spacing: 4,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(contact.name, style: titleStyle),
@@ -177,8 +178,8 @@ class _ContactsPageState extends State<ContactsPage> {
                 ),
               ], padding: 20),
             ),
-        SizedBox(
-          height: 124,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 124),
           child: OutlinedButton(
             onPressed: () => _edit(context),
             style: OutlinedButton.styleFrom(
@@ -253,7 +254,9 @@ class _ContactsPageState extends State<ContactsPage> {
                   icon: const Icon(Icons.call),
                   label: Text('Call ${entry.$5}'),
                 ),
+                const SizedBox(height: 6),
                 Row(
+                  spacing: 8,
                   children: [
                     for (final item in [
                       (Icons.copy, 'Copy'),
@@ -337,6 +340,7 @@ class _ContactEditorState extends State<_ContactEditor> {
         key: _form,
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          spacing: 10,
           children: [
             TextFormField(
               controller: _name,

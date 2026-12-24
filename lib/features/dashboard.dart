@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'guardian.dart';
 import '../services/history.dart';
 
@@ -18,10 +19,9 @@ class Dashboard extends StatelessWidget {
     required this.contacts,
     required this.count,
     required this.tips,
-    required this.alternate,
   });
   final VoidCallback activate, contacts, tips;
-  final bool authorized, testMode, alternate;
+  final bool authorized, testMode;
   final ValueChanged<bool>? setMode;
   final int count;
 
@@ -193,12 +193,7 @@ class Dashboard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              Text(
-                alternate
-                    ? 'Always share your live location with a trusted contact when walking alone at night.'
-                    : 'If you feel followed, head towards a well-lit public place.',
-                style: titleStyle.copyWith(color: Colors.white),
-              ),
+              const DailyTip(),
             ],
             color: violet,
             padding: 20,
@@ -221,4 +216,91 @@ class Dashboard extends StatelessWidget {
       ],
     ),
   );
+}
+
+const dailyTips = [
+  'Check that your trusted contacts still use the numbers you saved.',
+  'Agree on a check-in time with someone you trust before a long trip.',
+  'Carry a paper copy of important numbers in case your phone runs out of power.',
+  'Choose a meeting place in case your group gets separated.',
+  'Charge your phone before leaving for an unfamiliar destination.',
+  'Review the route and its last turn before you leave.',
+  'Keep your home address out of public travel posts.',
+  'Tell a trusted contact if your travel plans change.',
+  'Check the last departure time before planning your ride home.',
+  'Save your destination address somewhere you can open offline.',
+  'Review which contacts you have selected for SOS.',
+  'Pick a backup way home in case your usual ride is unavailable.',
+  'Check the weather before heading out for the day.',
+  'Write down the name of your stop before boarding a new route.',
+  'Pack a charging cable for longer trips.',
+  'Agree on a backup meeting spot if your first choice is closed.',
+  'Share your itinerary privately with someone you trust.',
+  'Check the opening hours of places you plan to visit.',
+  'Keep your travel documents somewhere you can reach easily.',
+  'Check your mobile signal before relying on online directions.',
+  'Review your location permissions before a trip.',
+  'Choose a clear landmark when arranging a pickup.',
+  'Keep a copy of your booking details available offline.',
+  'Let your travel companion know how to reach your trusted contact.',
+  'Check for service changes before taking public transport.',
+  'Compare the map pin with the address before starting a route.',
+  'Make a plan for staying in touch if mobile data is unavailable.',
+  'Check your power bank before packing it.',
+  'Plan where to meet if your group takes different routes.',
+  'Review your emergency contact list after changing phones.',
+  'Let someone you trust know when you reach your destination.',
+];
+
+String tipForDate(DateTime local) {
+  // Count calendar dates, independent of midnight offsets or daylight saving.
+  final date = DateTime.utc(local.year, local.month, local.day);
+  return dailyTips[date.difference(DateTime.utc(2026)).inDays %
+      dailyTips.length];
+}
+
+class DailyTip extends StatefulWidget {
+  const DailyTip({super.key, this.clock = DateTime.now});
+  final DateTime Function() clock;
+  @override
+  State<DailyTip> createState() => _DailyTipState();
+}
+
+class _DailyTipState extends State<DailyTip> with WidgetsBindingObserver {
+  Timer? timer;
+  late String tip;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    schedule();
+  }
+
+  void schedule() {
+    timer?.cancel();
+    final now = widget.clock();
+    tip = tipForDate(now);
+    final next = DateTime(now.year, now.month, now.day + 1);
+    timer = Timer(next.difference(now), () => setState(schedule));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      setState(schedule);
+    } else if (state == AppLifecycleState.paused) {
+      timer?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(tip, style: titleStyle.copyWith(color: Colors.white));
 }
