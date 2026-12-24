@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-const blue = Color(0xff004ac6);
+const blue = Color(0xff004ac5);
 const violet = Color(0xff8747f6);
 const green = Color(0xff006229);
 const red = Color(0xffba1a1a);
@@ -11,113 +11,126 @@ const heading = TextStyle(
   fontSize: 28,
   fontWeight: FontWeight.w700,
   height: 1.28,
-  color: ink,
 );
 const titleStyle = TextStyle(
   fontSize: 20,
   fontWeight: FontWeight.w600,
   height: 1.4,
-  color: ink,
 );
-const bodyStyle = TextStyle(fontSize: 14, height: 1.45, color: muted);
+const bodyStyle = TextStyle(fontSize: 14, height: 1.45);
 const labelStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 const gutter = EdgeInsets.fromLTRB(16, 24, 16, 32);
-
-Widget photo(String name, {double? size, double? height, double radius = 16}) =>
-    ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: Image.asset(
-        'assets/stitch/$name.jpg',
-        width: size ?? double.infinity,
-        height: height ?? size,
-        fit: BoxFit.cover,
-        excludeFromSemantics: true,
-        cacheWidth: size != null ? (size * 3).ceil() : 800,
-      ),
-    );
 
 Widget panel(
   List<Widget> children, {
   double padding = 16,
   Color color = Colors.white,
   double radius = 20,
-}) => Container(
-  width: double.infinity,
-  padding: EdgeInsets.all(padding),
-  decoration: BoxDecoration(
-    color: color,
-    borderRadius: BorderRadius.circular(radius),
-    boxShadow: const [
-      BoxShadow(color: Color(0x0b2563eb), offset: Offset(0, 4), blurRadius: 12),
-    ],
-  ),
-  child: Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    mainAxisSize: MainAxisSize.min,
-    children: children,
-  ),
+}) => Builder(
+  builder: (context) {
+    final night = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(padding),
+      decoration: BoxDecoration(
+        color: night && color == Colors.white
+            ? const Color(0xff1d2535)
+            : night && color == soft
+            ? const Color(0xff30394a)
+            : color,
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0b2563eb),
+            offset: Offset(0, 4),
+            blurRadius: 12,
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      ),
+    );
+  },
 );
 
-Widget badge(String text, {Color color = blue, Color? background}) => Container(
-  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-  decoration: BoxDecoration(
-    color: background ?? color.withValues(alpha: 0.1),
-    borderRadius: BorderRadius.circular(40),
-  ),
-  child: Text(
-    text,
-    style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
+Color accent(BuildContext context, Color color) {
+  if (Theme.of(context).brightness != Brightness.dark) return color;
+  return Color.lerp(color, Colors.white, .58)!;
+}
+
+Widget badge(String text, {Color color = blue, Color? background}) => Builder(
+  builder: (context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(
+      color: background ?? color.withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(40),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(
+        color: accent(context, color),
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
   ),
 );
 
 Widget tileIcon(IconData icon, {Color color = blue, double radius = 14}) =>
-    Container(
-      width: 46,
-      height: 46,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(radius),
+    Builder(
+      builder: (context) => Container(
+        width: 46,
+        height: 46,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        child: Icon(icon, color: accent(context, color)),
       ),
-      child: Icon(icon, color: color),
     );
 
-Widget section(String text, {Widget? action}) => Row(
-  spacing: 10,
-  children: [
-    Expanded(child: Text(text, style: titleStyle)),
-    ?action,
-  ],
+Widget section(String text, {Widget? action}) => LayoutBuilder(
+  builder: (context, box) {
+    final title = Text(text, style: titleStyle);
+    if (box.maxWidth < MediaQuery.textScalerOf(context).scale(265)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [title, ?action],
+      );
+    }
+    return Row(
+      spacing: 10,
+      children: [
+        Expanded(child: title),
+        ?action,
+      ],
+    );
+  },
 );
 
 Widget searchBox(
   String hint,
   ValueChanged<String> onChanged, {
   Widget? trailing,
-}) => TextField(
-  onChanged: onChanged,
-  decoration: InputDecoration(
-    hintText: hint,
-    prefixIcon: const Icon(Icons.search),
-    suffixIcon: trailing,
-    filled: true,
-    fillColor: soft,
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(14),
-      borderSide: BorderSide.none,
+}) => Builder(
+  builder: (context) => TextField(
+    onChanged: onChanged,
+    decoration: InputDecoration(
+      hintText: hint,
+      prefixIcon: const Icon(Icons.search),
+      suffixIcon: trailing,
+      filled: true,
+      fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
     ),
   ),
 );
-
-void preview(BuildContext context, String feature) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text('$feature is a design preview.'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
-}
 
 Future<void> openPage(BuildContext context, Widget page) =>
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
@@ -135,7 +148,7 @@ class GuardNavigation extends StatelessWidget {
   ];
   @override
   Widget build(BuildContext context) => Material(
-    color: Colors.white,
+    color: Theme.of(context).cardTheme.color,
     elevation: 8,
     borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
     child: SafeArea(
@@ -161,7 +174,7 @@ class GuardNavigation extends StatelessWidget {
                         horizontal: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: index == i ? violet : null,
+                        color: index == i ? blue : null,
                         borderRadius: BorderRadius.circular(30),
                       ),
                       child: Column(
@@ -169,7 +182,11 @@ class GuardNavigation extends StatelessWidget {
                         children: [
                           Icon(
                             index == i ? item.$3 : item.$2,
-                            color: index == i ? Colors.white : muted,
+                            color: index == i
+                                ? Colors.white
+                                : Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
                             size: 23,
                           ),
                           const SizedBox(height: 3),
@@ -182,7 +199,11 @@ class GuardNavigation extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: index == i ? Colors.white : muted,
+                                color: index == i
+                                    ? Colors.white
+                                    : Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ),

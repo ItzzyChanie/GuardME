@@ -143,22 +143,13 @@ class _GuardianPanelState extends State<GuardianPanel>
                 : paused
                 ? 'Waiting for sensor'
                 : kReleaseMode
-                ? 'Hard shake · 3s to cancel'
+                ? 'Hard shake starts the SOS timer'
                 : 'Monitor only · No auto SOS',
             violet,
             motion,
             data.isEmpty || (!available && !motion)
                 ? null
                 : (v) => update('motion', v),
-          ),
-          const Divider(),
-          settingSwitch(
-            Icons.emergency_share,
-            'Hard Fall & Impact',
-            'Unavailable',
-            red,
-            false,
-            null,
           ),
           const Divider(),
           settingSwitch(
@@ -191,9 +182,24 @@ class _GuardianPanelState extends State<GuardianPanel>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        section(
-          'AI Guardian Status',
-          action: badge(status, color: active ? green : muted),
+        Row(
+          children: [
+            const Expanded(
+              flex: 2,
+              child: FittedBox(
+                alignment: Alignment.centerLeft,
+                fit: BoxFit.scaleDown,
+                child: Text('AI Guardian Status', style: titleStyle),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: badge(status, color: active ? green : muted),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
         IntrinsicHeight(
@@ -226,7 +232,7 @@ class _GuardianPanelState extends State<GuardianPanel>
                     padding: const EdgeInsets.symmetric(horizontal: 3),
                     child: panel(
                       [
-                        Icon(item.$1, color: blue),
+                        Icon(item.$1, color: accent(context, blue)),
                         const SizedBox(height: 6),
                         FittedBox(
                           fit: BoxFit.scaleDown,
@@ -246,7 +252,7 @@ class _GuardianPanelState extends State<GuardianPanel>
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 12,
-                              color: item.$4 ? green : muted,
+                              color: accent(context, item.$4 ? green : muted),
                             ),
                           ),
                         ),

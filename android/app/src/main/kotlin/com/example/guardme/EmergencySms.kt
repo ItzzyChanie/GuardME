@@ -34,11 +34,16 @@ internal fun Context.remainingGap(event: String? = null): Long {
     return smsWaitMs(previous, event, age)
 }
 
+private var lastNotice: android.widget.Toast? = null
+
 internal fun Context.sosBlocked(freshUnlockedTap: Boolean = false): Boolean {
     val tile = Tap.active || Tap.request.busy(SystemClock.elapsedRealtime(), freshUnlockedTap)
     val reason = sosGate.rejection(tile, ShakeAlert.pending, remainingGap()) ?: return false
     Tap.record("blocked $reason")
-    android.widget.Toast.makeText(this, reason, android.widget.Toast.LENGTH_SHORT).show()
+    // Replace stale time estimates instead of queueing them on rapid retries.
+    lastNotice?.cancel()
+    lastNotice = android.widget.Toast.makeText(applicationContext, reason,
+        android.widget.Toast.LENGTH_SHORT).also { it.show() }
     return true
 }
 

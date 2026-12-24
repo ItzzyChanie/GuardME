@@ -2,7 +2,9 @@
 
 ## Current release status
 
-The owner accepted [Part 5C routing and navigation](GuardME_Part5C_Report.md) on the Vivo V2061 on 23 December 2026. See the [engineering handoff](GuardME_Part5C_Handoff.md) for private configuration, test results, free-plan limits and recovery tag `part-5c-accepted`.
+Part 5 is closed. Its recovery point is [part-5g-accepted](https://github.com/ItzzyChanie/GuardME/tree/part-5g-accepted).
+
+The owner accepted [Part 5G](GuardME_Part5G_Report.md) on the Vivo V2061 on 24 December 2026, including the updated UI. Public distribution remains on hold. See the [engineering handoff](GuardME_Part5C_Handoff.md) for local map configuration.
 
 **Production SOS can send real SMS.** Follow the [accepted emergency behavior and testing precautions](GuardME_Part4_Handoff.md). The simulation instructions below describe historical builds.
 

@@ -22,6 +22,7 @@ class SosSheet extends StatefulWidget {
     this.location,
     this.restoreMode,
     this.authorized = false,
+    this.countdownSeconds = 3,
     this.trigger = SosTrigger.manual,
   });
 
@@ -29,6 +30,7 @@ class SosSheet extends StatefulWidget {
   final SosTrigger trigger;
   final Future<void> Function()? restoreMode;
   final bool testMode, authorized;
+  final int countdownSeconds;
   final VoidCallback manageContacts;
   final Future<SafetySettings> Function() readSettings;
   final SafetyLocation? location;
@@ -41,13 +43,12 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
   late final SosCoordinator sos;
   bool _requested = false;
   String? _notice;
-  bool get _liveShake =>
-      widget.trigger == SosTrigger.shake && !widget.testMode && kReleaseMode;
+  bool get _guardedShake => widget.trigger == SosTrigger.shake && kReleaseMode;
   Animation<double>? _entrance;
   bool starting = false;
   bool get shortcut => isSosShortcut(widget.trigger);
   bool get _guardedSheet =>
-      _liveShake || (kReleaseMode && widget.trigger == SosTrigger.manual);
+      _guardedShake || (kReleaseMode && widget.trigger == SosTrigger.manual);
   Timer? _exit;
 
   Future<void> _beginTile() async {
@@ -58,7 +59,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     try {
       await binding.waitUntilFirstFrameRasterized;
       if (!mounted || _exit != null) return;
-      final ready = await tileChannel.invokeMethod<bool>('begin');
+      final ready = await tileChannel.invokeMethod<bool>('begin', sos.duration);
       if (!mounted || _exit != null) return;
       if (ready == true &&
           binding.lifecycleState == AppLifecycleState.resumed &&
@@ -83,7 +84,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
   }
 
   void _track() {
-    if (!_liveShake) return;
+    if (!_guardedShake) return;
     unawaited(
       shakeChannel.invokeMethod<void>('outcome', {
         'state': sos.state.name,
@@ -101,7 +102,8 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       final ready = await shakeChannel.invokeMethod<bool>(
-        _liveShake ? 'begin' : 'beginManual',
+        _guardedShake ? 'begin' : 'beginManual',
+        sos.duration,
       );
       if (!mounted) return;
       if (ready != true ||
@@ -125,6 +127,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
       contacts: widget.contacts,
       testMode: widget.testMode,
       authorized: widget.authorized,
+      countdownSeconds: widget.countdownSeconds,
       readSettings: widget.readSettings,
       location: widget.location,
     );
@@ -334,7 +337,9 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  _liveShake
+                  sos.disabledShake
+                      ? 'SHAKE SOS · SMS OFF'
+                      : _guardedShake && !widget.testMode
                       ? 'REAL SMS · SHAKE SOS'
                       : widget.trigger != SosTrigger.manual
                       ? 'SIMULATION · NO SMS'
@@ -362,29 +367,34 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                   style: theme.textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 16),
-                if (countdown)
-                  Semantics(
-                    liveRegion: true,
-                    label: 'Preparing alert in ${sos.remaining} seconds',
-                    child: ExcludeSemantics(
-                      child: Text(
-                        '${sos.remaining}',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.displayLarge?.copyWith(
-                          color: theme.colorScheme.error,
-                        ),
-                      ),
-                    ),
-                  ),
                 if (pending || sos.active || sos.state == SosState.ready) ...[
                   const SizedBox(height: 16),
-                  FilledButton.tonal(
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 56),
+                    ),
                     onPressed: _close,
                     child: const Text('Cancel SOS'),
                   ),
+                  if (countdown)
+                    Semantics(
+                      liveRegion: true,
+                      label: 'Preparing alert in ${sos.remaining} seconds',
+                      child: ExcludeSemantics(
+                        child: Text(
+                          '${sos.remaining}',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.displayLarge?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   Text(
-                    widget.contacts.isEmpty
+                    sos.disabledShake
+                        ? 'Automatic Emergency SMS is off.'
+                        : widget.contacts.isEmpty
                         ? 'No emergency contacts selected.'
                         : kDebugMode && widget.authorized && !widget.testMode
                         ? profileD3 && !widget.testMode
@@ -401,7 +411,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                       SosState.singleRequired =>
                         'Profile D requires exactly one selected contact. No SMS sent.',
                       SosState.disabled =>
-                        'Automatic Emergency SMS is disabled.',
+                        'Automatic Emergency SMS is off. No SMS sent.',
                       SosState.submitting => 'Submitting SMS…',
                       SosState.awaiting =>
                         'Waiting for transmission or delivery confirmation…',

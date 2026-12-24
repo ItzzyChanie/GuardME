@@ -52,7 +52,7 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
             title: const Text('Authorize real SMS?'),
             scrollable: true,
             content: const Text(
-              'With Test Mode off, manual SOS, the home-screen widget, the Quick Settings tile and enabled hard-shake alerts can send real SMS to each selected trusted contact after a 3-second countdown, including location when available. Tap Cancel SOS to stop. Background shake alerts require opening the notification first. GuardME uses the default SMS SIM. Charges may apply. Submitted SMS cannot be recalled.${kDebugMode ? ' This build sends test messages only. Use consenting recipients only.' : ''}',
+              'With Test Mode off, manual SOS, the home-screen widget, the Quick Settings tile and enabled hard-shake alerts can send real SMS to each selected trusted contact after your selected countdown, including location when available. Tap Cancel SOS to stop. Background shake alerts require opening the notification first. GuardME uses the default SMS SIM. Charges may apply. Submitted SMS cannot be recalled.${kDebugMode ? ' This build sends test messages only. Use consenting recipients only.' : ''}',
             ),
             actions: [
               TextButton(
@@ -89,7 +89,7 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       settingSwitch(
-        Icons.location_on_outlined,
+        Icons.sms_outlined,
         'Automatic Emergency SMS',
         !enabled
             ? 'Off'
@@ -101,7 +101,7 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
             ? smsReasons[status['permission']] ?? 'Check permission'
             : status['service'] != 'ready'
             ? smsReasons[status['service']] ?? 'Check SMS service'
-            : 'SOS · 3s to cancel',
+            : 'SOS · Cancel during countdown',
         blue,
         enabled,
         busy ? null : toggle,

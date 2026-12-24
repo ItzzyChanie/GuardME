@@ -1,3 +1,4 @@
+import 'features/profile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'services/sos_coordinator.dart';
@@ -31,6 +32,7 @@ Future<void> _shortcutMain(SosTrigger trigger) async {
     final settings = await storage.read().timeout(const Duration(seconds: 5));
     body = SosSheet(
       trigger: trigger,
+      countdownSeconds: settings.countdownSeconds,
       contacts: settings.recipients,
       testMode: settings.testMode,
       authorized: settings.smsAuthorized,
@@ -56,69 +58,84 @@ class MainApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ColorScheme.fromSeed(seedColor: const Color(0xff004ac6))
-        .copyWith(
-          primary: const Color(0xff004ac6),
-          secondaryContainer: const Color(0xffeaddff),
-          onSecondaryContainer: const Color(0xff431497),
-          surface: const Color(0xfff7f9fb),
-          error: const Color(0xffba1a1a),
+    return ValueListenableBuilder<bool>(
+      valueListenable: dark,
+      builder: (context, night, _) {
+        final colors =
+            ColorScheme.fromSeed(
+              brightness: night ? Brightness.dark : Brightness.light,
+              seedColor: const Color(0xff004ac5),
+            ).copyWith(
+              primary: night
+                  ? const Color(0xffb1caff)
+                  : const Color(0xff004ac5),
+              secondaryContainer: const Color(0xffeaddff),
+              onSecondaryContainer: const Color(0xff431497),
+              surface: night
+                  ? const Color(0xff101521)
+                  : const Color(0xfff7f9fb),
+              error: night ? const Color(0xffffb4ab) : const Color(0xffba1a1a),
+            );
+        return MaterialApp(
+          title: 'GuardME',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            colorScheme: colors,
+            fontFamily: 'Plus Jakarta Sans',
+            appBarTheme: const AppBarTheme(
+              scrolledUnderElevation: 0,
+              centerTitle: false,
+            ),
+            dialogTheme: DialogThemeData(
+              backgroundColor: night ? const Color(0xff1d2535) : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(22)),
+              ),
+              actionsPadding: EdgeInsets.fromLTRB(16, 6, 16, 16),
+            ),
+            bottomSheetTheme: BottomSheetThemeData(
+              backgroundColor: night ? const Color(0xff1d2535) : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              clipBehavior: Clip.antiAlias,
+            ),
+            outlinedButtonTheme: OutlinedButtonThemeData(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            filledButtonTheme: FilledButtonThemeData(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            cardTheme: CardThemeData(
+              color: night ? const Color(0xff1d2535) : Colors.white,
+              elevation: 0,
+              margin: const EdgeInsets.only(bottom: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+            navigationBarTheme: NavigationBarThemeData(
+              backgroundColor: night ? const Color(0xff1d2535) : Colors.white,
+            ),
+            inputDecorationTheme: const InputDecorationTheme(
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(12)),
+              ),
+            ),
+          ),
+          home: _SafetyHome(storage: storage),
         );
-    return MaterialApp(
-      title: 'GuardME',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: colors,
-        fontFamily: 'Plus Jakarta Sans',
-        appBarTheme: const AppBarTheme(scrolledUnderElevation: 0),
-        dialogTheme: const DialogThemeData(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(22)),
-          ),
-          actionsPadding: EdgeInsets.fromLTRB(16, 6, 16, 16),
-        ),
-        bottomSheetTheme: const BottomSheetThemeData(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          clipBehavior: Clip.antiAlias,
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
-        ),
-        cardTheme: CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-          margin: const EdgeInsets.only(bottom: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-        ),
-        navigationBarTheme: const NavigationBarThemeData(
-          backgroundColor: Colors.white,
-        ),
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.all(Radius.circular(12)),
-          ),
-        ),
-      ),
-      home: _SafetyHome(storage: storage),
+      },
     );
   }
 }
@@ -159,35 +176,33 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (kReleaseMode) {
-      shakeChannel.setMethodCallHandler((call) async {
-        if (call.method != 'shake') return;
-        final settings = _settings;
-        if (!mounted ||
-            settings == null ||
-            !canArm(settings) ||
-            _sosOpen ||
-            _saving ||
-            WidgetsBinding.instance.lifecycleState !=
-                AppLifecycleState.resumed) {
-          await shakeChannel.invokeMethod('finish', true);
-          return;
-        }
-        await _showSos(settings, trigger: SosTrigger.shake);
-      });
-    }
+    shakeChannel.setMethodCallHandler((call) async {
+      if (call.method != 'shake') return;
+      if (!kReleaseMode && _settings?.testMode != true) return;
+      final settings = _settings;
+      if (!mounted ||
+          settings == null ||
+          _sosOpen ||
+          _saving ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        if (kReleaseMode) await shakeChannel.invokeMethod('finish', true);
+        return;
+      }
+      await _showSos(settings, trigger: SosTrigger.shake);
+    });
+    unawaited(loadPersonal());
     _load();
   }
-
-  bool canArm(SafetySettings settings) =>
-      !settings.testMode &&
-      settings.smsAuthorized &&
-      settings.recipients.isNotEmpty;
 
   Future<void> _syncShake(SafetySettings settings) async {
     if (!kReleaseMode || !mounted) return;
     await shakeChannel.invokeMethod('policy', {
-      'armed': canArm(settings),
+      // Motion consent controls detection. SMS consent is checked at dispatch.
+      'armed':
+          !settings.testMode &&
+          settings.smsAuthorized &&
+          settings.recipients.isNotEmpty,
+      'seconds': settings.countdownSeconds,
       'supervised': supervised,
     });
   }
@@ -211,7 +226,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (kReleaseMode) shakeChannel.setMethodCallHandler(null);
+    shakeChannel.setMethodCallHandler(null);
     automatic.dispose();
     super.dispose();
   }
@@ -237,7 +252,8 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       if (mounted) setState(() => _settings = saved);
       await _syncShake(saved);
       if (mounted) _syncRefresh();
-      if (saved.smsAuthorized != settings.smsAuthorized ||
+      if (saved.countdownSeconds != settings.countdownSeconds ||
+          saved.smsAuthorized != settings.smsAuthorized ||
           saved.testMode != settings.testMode) {
         throw StateError('Could not confirm saved safety preferences');
       }
@@ -297,11 +313,12 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       }
       await showModalBottomSheet<void>(
         context: context,
-        showDragHandle: true,
+        useRootNavigator: true,
+        showDragHandle: false,
         enableDrag: false,
         isScrollControlled: true,
         builder: (_) => FractionallySizedBox(
-          heightFactor: 0.82,
+          heightFactor: 0.94,
           child: SosSheet(
             trigger: trigger,
             location: SafetyLocation(
@@ -311,6 +328,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
                   : const LocationProvider(),
             ),
             restoreMode: () => _setTestMode(true),
+            countdownSeconds: settings.countdownSeconds,
             contacts: settings.recipients,
             readSettings: widget.storage.read,
             authorized: settings.smsAuthorized,
@@ -322,7 +340,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
     } finally {
       if (reserved) await shakeChannel.invokeMethod<void>('endManual');
       _sosOpen = false;
-      if (trigger == SosTrigger.shake) {
+      if (kReleaseMode && trigger == SosTrigger.shake) {
         await shakeChannel.invokeMethod('finish', false);
       }
       if (mounted) _syncRefresh();
@@ -336,6 +354,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       testMode: settings.testMode,
       setMode: _saving ? null : _setTestMode,
       contacts: _manageContacts,
+      countdownSeconds: settings.countdownSeconds,
       count: settings.recipients.length,
       tips: () => _select(3),
     ),
@@ -361,15 +380,25 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
         titleSpacing: 16,
         title: Row(
           children: [
-            photo('logo', size: _tab == 4 ? 32 : 40, radius: 24),
+            ClipOval(
+              child: Image.asset(
+                'assets/guardme-logo.png',
+                width: 40,
+                height: 40,
+                excludeFromSemantics: true,
+              ),
+            ),
             const SizedBox(width: 12),
-            const Flexible(
-              child: Text(
-                'GuardME',
-                style: TextStyle(
-                  color: blue,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 24,
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'GuardME',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 24,
+                  ),
                 ),
               ),
             ),
@@ -379,13 +408,21 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
           if (_tab == 0)
             IconButton(
               tooltip: 'Notifications',
-              onPressed: () => preview(context, 'Notifications'),
-              icon: const Icon(Icons.notifications_none, color: blue),
+              onPressed: settings == null
+                  ? null
+                  : () => openPage(
+                      context,
+                      Notifications(settings: settings, select: _select),
+                    ),
+              icon: const Icon(Icons.notifications_none),
             ),
           IconButton(
             tooltip: 'Profile',
-            onPressed: () => _select(4),
-            icon: photo('profile', size: 38, radius: 22),
+            onPressed: () => openPage(context, const ProfilePage()),
+            icon: ValueListenableBuilder(
+              valueListenable: profile,
+              builder: (_, value, _) => avatar(value['image']),
+            ),
           ),
           const SizedBox(width: 8),
         ],

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 import '../../services/safety_services.dart';
@@ -14,6 +15,47 @@ class ContactsPage extends StatefulWidget {
 
 class _ContactsPageState extends State<ContactsPage> {
   String query = '';
+  static const hotlines = [
+    (
+      Icons.emergency_outlined,
+      'Emergency dispatch',
+      'National emergency hotline',
+      '911',
+    ),
+    (
+      Icons.local_police_outlined,
+      'Police · PNP',
+      'Ask the dispatcher for police assistance.',
+      '911',
+    ),
+    (
+      Icons.local_fire_department_outlined,
+      'Fire · BFP',
+      'Report a fire or request rescue.',
+      '911',
+    ),
+    (
+      Icons.local_hospital_outlined,
+      'Medical emergency',
+      'Request emergency medical assistance.',
+      '911',
+    ),
+    (
+      Icons.bloodtype_outlined,
+      'Philippine Red Cross',
+      'Emergency hotline',
+      '143',
+    ),
+  ];
+  bool matches(TrustedContact contact) {
+    final digits = query.replaceAll(RegExp(r'[ ()+.-]'), '');
+    return contact.name.toLowerCase().contains(query) ||
+        contact.phone.contains(query) ||
+        (digits.isNotEmpty &&
+            contact.phone.replaceFirst('+63', '0').contains(digits)) ||
+        contact.phone == TrustedContact.normalizePhone(query);
+  }
+
   List<TrustedContact> get contacts => widget.settings.contacts;
   Future<void> _call(String phone) async {
     final result = await SafetyCommunication(
@@ -89,17 +131,13 @@ class _ContactsPageState extends State<ContactsPage> {
           (v) => setState(() => query = v.trim().toLowerCase()),
         ),
         const SizedBox(height: 18),
-        Row(
-          children: [
-            const Icon(Icons.star, color: blue),
-            const SizedBox(width: 8),
-            const Expanded(child: Text('Trusted Contacts', style: titleStyle)),
-            TextButton.icon(
-              onPressed: () => _edit(context),
-              icon: const Icon(Icons.add),
-              label: const Text('Add New'),
-            ),
-          ],
+        section(
+          'Trusted Contacts',
+          action: TextButton.icon(
+            onPressed: () => _edit(context),
+            icon: const Icon(Icons.add),
+            label: const Text('Add New'),
+          ),
         ),
         const SizedBox(height: 10),
         if (contacts.isEmpty)
@@ -107,8 +145,10 @@ class _ContactsPageState extends State<ContactsPage> {
             'No trusted contacts yet. Add one for SOS.',
             style: bodyStyle,
           ),
+        if (contacts.isNotEmpty && !contacts.any(matches))
+          const Text('No matching contacts.'),
         for (final contact in contacts)
-          if ('${contact.name} ${contact.phone}'.toLowerCase().contains(query))
+          if (matches(contact))
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
               child: panel([
@@ -130,7 +170,9 @@ class _ContactsPageState extends State<ContactsPage> {
                                 : contact.selected
                                 ? 'Selected for SOS'
                                 : 'Excluded from SOS',
-                            style: labelStyle.copyWith(color: blue),
+                            style: labelStyle.copyWith(
+                              color: accent(context, blue),
+                            ),
                           ),
                         ],
                       ),
@@ -178,100 +220,91 @@ class _ContactsPageState extends State<ContactsPage> {
                 ),
               ], padding: 20),
             ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 124),
-          child: OutlinedButton(
-            onPressed: () => _edit(context),
-            style: OutlinedButton.styleFrom(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-              side: const BorderSide(color: Color(0xffc3c6d7)),
-            ),
-            child: const Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                CircleAvatar(
-                  backgroundColor: soft,
-                  child: Icon(Icons.person_add_alt),
+        if (contacts.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 88),
+              child: OutlinedButton(
+                onPressed: () => _edit(context),
+                style: OutlinedButton.styleFrom(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  side: const BorderSide(color: Color(0xffc3c6d7)),
                 ),
-                SizedBox(height: 10),
-                Text('Add trusted contact'),
-              ],
+                child: const Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: soft,
+                      child: Icon(Icons.person_add_alt),
+                    ),
+                    SizedBox(height: 10),
+                    Text('Add trusted contact'),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
         const SizedBox(height: 32),
         const Text('Government Emergency Hotlines', style: titleStyle),
         const SizedBox(height: 6),
-        const Text('Directory preview', style: bodyStyle),
-        for (final entry in [
-          (
-            Icons.local_police_outlined,
-            'PNP',
-            'Police Assistance',
-            'Immediate law enforcement and safety response.',
-            '911',
-          ),
-          (
-            Icons.medical_services_outlined,
-            'National',
-            'Emergency 911',
-            'General national emergency dispatch system.',
-            '911',
-          ),
-          (
-            Icons.bloodtype_outlined,
-            'Medical',
-            'Red Cross',
-            'Blood services, disaster response, and medical aid.',
-            '143',
-          ),
-        ])
-          if ('${entry.$2} ${entry.$3} ${entry.$5}'.toLowerCase().contains(
-            query,
-          ))
+        Text(
+          widget.settings.testMode
+              ? 'Test mode simulates calls. For a real emergency, dial 911 directly.'
+              : 'Calls open your phone dialer. Give your location first.',
+          style: bodyStyle,
+        ),
+        if (!hotlines.any(
+          (h) => '${h.$2} ${h.$3} ${h.$4}'.toLowerCase().contains(query),
+        ))
+          const Text('No matching hotlines.'),
+        for (final h in hotlines)
+          if ('${h.$2} ${h.$3} ${h.$4}'.toLowerCase().contains(query))
             Padding(
-              padding: const EdgeInsets.only(top: 16),
+              padding: const EdgeInsets.only(top: 12),
               child: panel([
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    tileIcon(entry.$1),
-                    badge(entry.$2, color: muted),
+                    tileIcon(h.$1),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(h.$2, style: labelStyle)),
+                    IconButton(
+                      tooltip: 'Copy ${h.$4}',
+                      onPressed: () async {
+                        try {
+                          await Clipboard.setData(ClipboardData(text: h.$4));
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Copied ${h.$4}')),
+                            );
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Could not copy number.'),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.copy_outlined),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                Text(entry.$3, style: titleStyle),
-                const SizedBox(height: 6),
-                Text(entry.$4, style: bodyStyle),
-                const SizedBox(height: 24),
+                const SizedBox(height: 8),
+                Text(h.$3, style: bodyStyle),
+                const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: () => preview(context, 'Hotline calling'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: entry.$5 == '911' ? red : blue,
-                  ),
+                  onPressed: () => _call(h.$4),
                   icon: const Icon(Icons.call),
-                  label: Text('Call ${entry.$5}'),
+                  label: Text(
+                    '${widget.settings.testMode ? "Test call" : "Call"} ${h.$4}',
+                  ),
                 ),
-                const SizedBox(height: 6),
-                Row(
-                  spacing: 8,
-                  children: [
-                    for (final item in [
-                      (Icons.copy, 'Copy'),
-                      (Icons.map_outlined, 'Directions'),
-                    ])
-                      Expanded(
-                        child: TextButton.icon(
-                          onPressed: () => preview(context, item.$2),
-                          icon: Icon(item.$1, size: 16),
-                          label: Text(item.$2),
-                        ),
-                      ),
-                  ],
-                ),
-              ], padding: 20),
+              ]),
             ),
       ],
     );

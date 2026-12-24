@@ -29,5 +29,16 @@ fun main() {
     check(!gate.permits(host, "b", 36001))
     gate.release(host)
     check(!gate.permits(host, "b", 9200))
+    check(gate.rejection(false, false, 29999) == "Next SOS in 30 seconds.")
+    check(gate.rejection(false, false, 1001) == "Next SOS in 2 seconds.")
+    check(gate.rejection(false, false, 1) == "Next SOS in 1 second.")
+    for (duration in listOf(3, 5, 10)) {
+        check(gate.reserve(host))
+        check(gate.begin(host, 0, duration))
+        check(!gate.permits(host, "early", duration * 1000L - 1))
+        check(gate.permits(host, "ok", duration * 1000L))
+        gate.release(host)
+    }
+    check(countdownMs(-1) == 3000L)
     println("SOS gate checks passed")
 }

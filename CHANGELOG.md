@@ -1,5 +1,11 @@
 # GuardME changelog
 
+## Part 5G — Accepted 24 December 2026
+
+- Part 5 is closed. Recovery tag `part-5g-accepted` includes the final UI and device-tested functionality. Public distribution remains on hold.
+- The owner completed and approved the final physical checklist on the Vivo V2061, including the updated UI. Active navigation remained outside this checklist.
+- Flutter analysis, 237 Flutter tests and seven native checks passed. The [acceptance report](GuardME_Part5G_Report.md) separates device acceptance from public release readiness and records the permissions and API key review.
+
 ## Parts 5F and 5F.1 — Accepted 24 December 2026
 
 - The owner accepted the floating environmental sheet and search improvements after confirming faster searches on the Vivo V2061.

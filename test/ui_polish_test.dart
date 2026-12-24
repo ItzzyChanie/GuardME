@@ -86,7 +86,7 @@ void main() {
   test(
     'tip stays stable all day and cycles across year and leap-day boundaries',
     () {
-      expect(dailyTips.toSet().length, 31);
+      expect(dailyTips.toSet().length, 37);
       for (final date in [
         DateTime(2026, 12, 31),
         DateTime(2028, 2, 28),
@@ -100,7 +100,9 @@ void main() {
         expect(tipForDate(date), isNot(tipForDate(next)));
         expect(
           tipForDate(date),
-          tipForDate(DateTime(date.year, date.month, date.day + 31)),
+          tipForDate(
+            DateTime(date.year, date.month, date.day + dailyTips.length),
+          ),
         );
       }
     },

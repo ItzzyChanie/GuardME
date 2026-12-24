@@ -1348,7 +1348,7 @@ class _MapPreviewState extends State<MapPreview>
   }
 
   Widget searchBox(double height) => Material(
-    color: Colors.white,
+    color: Theme.of(context).colorScheme.surface,
     elevation: 3,
     shadowColor: Colors.black26,
     borderRadius: BorderRadius.circular(16),
@@ -1383,7 +1383,7 @@ class _MapPreviewState extends State<MapPreview>
           enableSuggestions: false,
           decoration: InputDecoration(
             filled: true,
-            fillColor: Colors.white,
+            fillColor: Theme.of(context).colorScheme.surface,
             border: InputBorder.none,
             hintText: offline
                 ? 'Offline · Search unavailable'
@@ -1572,7 +1572,7 @@ class _MapPreviewState extends State<MapPreview>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Widget credits() => ColoredBox(
-    color: Colors.white,
+    color: Theme.of(context).colorScheme.surface,
     child: Center(
       child: Wrap(
         alignment: WrapAlignment.center,
@@ -1606,9 +1606,9 @@ class _MapPreviewState extends State<MapPreview>
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
                 child: Text(
                   item.$1,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: blue,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: accent(context, blue),
                     decoration: TextDecoration.underline,
                   ),
                 ),

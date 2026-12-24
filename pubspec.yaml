@@ -24,7 +24,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/stitch/
+    - assets/guardme-logo.png
     - assets/osm/
     - assets/fonts/OFL.txt
   fonts:

@@ -1,14 +1,21 @@
 package com.example.guardme
 
 // Shared by both Flutter engines and the sensor callback, on the main looper.
+internal fun countdownMs(seconds: Any?): Long = when (seconds) {
+    5 -> 5000L
+    10 -> 10000L
+    else -> 3000L
+}
+
 internal class SosGate {
+    private var minimum = 3000L
     private var owner: Any? = null
     private var interrupted = false
     private var start: Long? = null
     private var event: String? = null
 
     fun rejection(tile: Boolean, shake: Boolean, remaining: Long): String? = when {
-        remaining > 0 -> "SOS cooldown. Try again in ${(remaining + 999) / 1000} seconds."
+        remaining > 0 -> "Next SOS in ${(remaining + 999) / 1000} ${if (remaining <= 1000) "second" else "seconds"}."
         owner != null || tile || shake -> "SOS already in progress. No new alert started."
         else -> null
     }
@@ -20,8 +27,9 @@ internal class SosGate {
         return true
     }
 
-    fun begin(host: Any, now: Long): Boolean {
+    fun begin(host: Any, now: Long, seconds: Any? = 3): Boolean {
         if (owner !== host || interrupted || start != null) return false
+        minimum = countdownMs(seconds)
         start = now
         return true
     }
@@ -32,7 +40,7 @@ internal class SosGate {
 
     fun permits(host: Any, id: String, now: Long): Boolean {
         val since = start ?: return false
-        if (owner !== host || interrupted || now - since !in 3000L..30000L) return false
+        if (owner !== host || interrupted || now - since !in minimum..(minimum + 27000L)) return false
         if (event == null) event = id
         return event == id
     }

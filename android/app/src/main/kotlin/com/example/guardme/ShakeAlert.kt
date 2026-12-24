@@ -19,10 +19,12 @@ internal object ShakeAlert {
     val pending get() = ticket != null
     private var review = false
     private var detected = 0L
-    private var blockedUntil = 0L
+    private var minimum = 3000L
+    private var selected = 3000L
     private var countdown = 0L
     private var boundEvent: String? = null
     private var presenting = false
+    private var configured = false
     private var armed = false
     private var attempts = 0
     private var gestures = 0
@@ -51,9 +53,10 @@ internal object ShakeAlert {
         }
     }
 
-    fun policy(enabled: Boolean) {
+    fun policy(enabled: Boolean, seconds: Any?) {
+        selected = countdownMs(seconds)
+        configured = true
         armed = enabled
-        if (!enabled) clear("disabled")
     }
 
     private fun focused(): Boolean {
@@ -79,13 +82,12 @@ internal object ShakeAlert {
 
     fun detect(duration: Long, latency: Long, background: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (!::app.isInitialized || app.sosBlocked() || !armed || now < blockedUntil) return
+        if (!::app.isInitialized || !configured || app.sosBlocked()) return
         val foreground = focused()
         if (!foreground && !background) return
         val id = UUID.randomUUID().toString()
         ticket = id
         detected = now
-        blockedUntil = now + 30_000
         gestures++
         record("detected foreground=$foreground durationMs=$duration deliveryMs=$latency")
         review = foreground
@@ -113,7 +115,7 @@ internal object ShakeAlert {
                 Intent(app, CancelShake::class.java).putExtra("ticket", id), flags)
             notifications.notify(ID, builder.setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle("Shake detected")
-                .setContentText("Tap to start a 3-second SOS countdown. No SMS until opened.")
+                .setContentText("Tap to start a ${selected / 1000}-second SOS countdown. No SMS until opened.")
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setDeleteIntent(cancel).setContentIntent(open)
@@ -140,17 +142,19 @@ internal object ShakeAlert {
     fun deliver() {
         if (!review || ticket == null || presenting || !focused()) return
         if (SystemClock.elapsedRealtime()-detected >= TTL) return finish("expired")
+        val current = ticket
         presenting = true
         notifications.cancel(ID)
         handler.postDelayed({
-            if (presenting && countdown == 0L) finish("no visible countdown")
+            if (ticket == current && presenting && countdown == 0L) finish("no visible countdown")
         }, 2500L)
         activity?.shakeChannel?.invokeMethod("shake", null)
     }
 
-    fun begin(): Boolean {
-        if (!presenting || countdown != 0L || !focused() || !armed ||
+    fun begin(seconds: Any?): Boolean {
+        if (!presenting || countdown != 0L || !focused() || !configured ||
             SystemClock.elapsedRealtime()-detected >= TTL) return false
+        minimum = countdownMs(seconds)
         countdown = SystemClock.elapsedRealtime()
         record("countdown presentationMs=${countdown-detected}")
         return true
@@ -158,7 +162,7 @@ internal object ShakeAlert {
 
     fun canSubmit(event: String): Boolean {
         if (!presenting || !armed || !focused() || countdown == 0L ||
-            SystemClock.elapsedRealtime()-countdown !in 3000L..20000L) return false
+            SystemClock.elapsedRealtime()-countdown !in minimum..(minimum + 17000L)) return false
         if (boundEvent == null) boundEvent = event
         return boundEvent == event
     }

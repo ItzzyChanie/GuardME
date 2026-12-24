@@ -76,17 +76,21 @@ class SafetySettings {
     this.saveLocation = false,
     this.autoRefresh = false,
     this.retentionMinutes = 30,
+    this.countdownSeconds = 3,
   });
 
   final bool smsAuthorized, saveLocation, autoRefresh;
-  final int retentionMinutes;
+  final int retentionMinutes, countdownSeconds;
+  static const durations = [3, 5, 10];
   SafetySettings configure({
     bool? testMode,
     bool? smsAuthorized,
     bool? saveLocation,
     bool? autoRefresh,
     int? retentionMinutes,
+    int? countdownSeconds,
   }) => SafetySettings(
+    countdownSeconds: countdownSeconds ?? this.countdownSeconds,
     contacts: contacts,
     testMode: testMode ?? this.testMode,
     smsAuthorized: smsAuthorized ?? this.smsAuthorized,
@@ -128,6 +132,7 @@ class SafetySettings {
       smsAuthorized: smsAuthorized,
       saveLocation: saveLocation,
       autoRefresh: autoRefresh,
+      countdownSeconds: countdownSeconds,
       retentionMinutes: retentionMinutes,
     );
   }
@@ -138,6 +143,7 @@ class SafetySettings {
     smsAuthorized: smsAuthorized,
     saveLocation: saveLocation,
     autoRefresh: autoRefresh,
+    countdownSeconds: countdownSeconds,
     retentionMinutes: retentionMinutes,
   );
 }
@@ -167,6 +173,10 @@ class SafetyStorage {
     }
     final settings = SafetySettings(
       contacts: List.unmodifiable(contacts),
+      countdownSeconds:
+          SafetySettings.durations.contains(json['countdownSeconds'])
+          ? json['countdownSeconds'] as int
+          : 3,
       saveLocation: json['saveLocation'] == true,
       autoRefresh: json['saveLocation'] == true && json['autoRefresh'] == true,
       retentionMinutes: const [5, 10, 15, 30].contains(json['retentionMinutes'])
@@ -201,6 +211,7 @@ class SafetyStorage {
         'saveLocation': settings.saveLocation,
         'autoRefresh': settings.saveLocation && settings.autoRefresh,
         'retentionMinutes': settings.retentionMinutes,
+        'countdownSeconds': settings.countdownSeconds,
         _consent: settings.smsAuthorized,
         'testMode': settings.testMode,
       }),

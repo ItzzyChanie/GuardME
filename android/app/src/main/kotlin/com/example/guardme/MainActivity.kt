@@ -9,6 +9,40 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : SosHost() {
+    private var photoResult: MethodChannel.Result? = null
+
+    @Deprecated("Android activity result bridge")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != 8310 && requestCode != 8311) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val result = photoResult ?: return
+        photoResult = null
+        if (resultCode != RESULT_OK) return result.success(null)
+        Thread {
+            try {
+                val bitmap = if (requestCode == 8310) {
+                    data?.extras?.get("data") as? android.graphics.Bitmap
+                } else {
+                    val uri = requireNotNull(data?.data)
+                    require(uri.scheme == "content")
+                    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
+                    contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+                    require(opts.outWidth in 1..65536 && opts.outHeight in 1..65536)
+                    while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 640) opts.inSampleSize *= 2
+                    opts.inJustDecodeBounds = false
+                    contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+                }
+                val bytes = java.io.ByteArrayOutputStream()
+                check(requireNotNull(bitmap).compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, bytes))
+                runOnUiThread { result.success(bytes.toByteArray()) }
+            } catch (_: Exception) {
+                runOnUiThread { result.error("photo", "Cannot read image", null) }
+            }
+        }.start()
+    }
+
     private val navigationSamples = java.util.ArrayDeque<String>()
     private val compass by lazy { NavigationCompass(this) }
     var shakeChannel: MethodChannel? = null
@@ -84,6 +118,20 @@ class MainActivity : SosHost() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/photo")
+            .setMethodCallHandler { call, result ->
+                if (photoResult != null) return@setMethodCallHandler result.error("busy", null, null)
+                val camera = call.method == "camera"
+                val intent = if (camera) Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                    else Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+                photoResult = result
+                try {
+                    startActivityForResult(intent, if (camera) 8310 else 8311)
+                } catch (_: Exception) {
+                    photoResult = null
+                    result.error("unavailable", null, null)
+                }
+            }
         io.flutter.plugin.common.EventChannel(flutterEngine.dartExecutor.binaryMessenger,
             "guardme/navigation_compass").setStreamHandler(compass)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/navigation")
@@ -112,7 +160,7 @@ class MainActivity : SosHost() {
                 "policy" -> {
                     val trial = call.argument<Boolean>("supervised") == true
                     Guardian.trialMode(trial)
-                    ShakeAlert.policy(call.argument<Boolean>("armed") == true)
+                    ShakeAlert.policy(call.argument<Boolean>("armed") == true, call.argument<Int>("seconds"))
                     result.success(true)
                 }
                 "reserveManual" -> result.success(foreground && hasWindowFocus() &&
@@ -120,7 +168,7 @@ class MainActivity : SosHost() {
                 "beginManual" -> {
                     val ready = foreground && hasWindowFocus() && !locked && window.decorView.isShown &&
                         getSystemService(PowerManager::class.java)!!.isInteractive &&
-                        sosGate.begin(this, SystemClock.elapsedRealtime())
+                        sosGate.begin(this, SystemClock.elapsedRealtime(), call.arguments)
                     if (ready) Tap.record("manual countdown")
                     result.success(ready)
                 }
@@ -128,7 +176,7 @@ class MainActivity : SosHost() {
                     sosGate.release(this)
                     result.success(null)
                 }
-                "begin" -> result.success(ShakeAlert.begin())
+                "begin" -> result.success(ShakeAlert.begin(call.arguments))
                 "finish" -> {
                     ShakeAlert.finish(if (call.arguments == true) "cancelled" else "closed")
                     result.success(true)

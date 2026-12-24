@@ -109,9 +109,13 @@ class SosCoordinator extends ChangeNotifier {
     this.restoreMode,
     this.testMode = true,
     this.authorized = false,
+    int countdownSeconds = 3,
     this.dispatcher = const SimulationDispatcher(),
     this.trigger = SosTrigger.manual,
-  }) : _snapshot = SafetySettings(contacts: contacts).recipients,
+  }) : duration = SafetySettings.durations.contains(countdownSeconds)
+           ? countdownSeconds
+           : 3,
+       _snapshot = SafetySettings(contacts: contacts).recipients,
        _location = location ?? SafetyLocation();
 
   final List<TrustedContact> _snapshot;
@@ -155,7 +159,9 @@ class SosCoordinator extends ChangeNotifier {
   Timer? _timer;
   SosState _state = SosState.idle;
   SosState get state => _state;
-  int remaining = 3;
+  final int duration;
+  late int remaining = duration;
+  bool get disabledShake => trigger == SosTrigger.shake && !authorized;
   LocationResult? fix;
   SosPayload? payload;
   bool get active =>
@@ -216,18 +222,22 @@ class SosCoordinator extends ChangeNotifier {
     _elapsed.start();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       // Timer.tick includes missed intervals. Stopwatch also covers delayed callbacks.
-      remaining = max(0, 3 - max(timer.tick, _elapsed.elapsed.inSeconds));
+      remaining = max(
+        0,
+        duration - max(timer.tick, _elapsed.elapsed.inSeconds),
+      );
       if (remaining > 0) {
         notifyListeners();
         return;
       }
       timer.cancel();
       countdownMs = _elapsed.elapsedMilliseconds;
+      if (disabledShake) return _set(SosState.disabled);
       _set(SosState.preparing);
       if (_state == SosState.preparing) unawaited(_prepare());
     });
     _set(SosState.countdown);
-    if (active && _snapshot.isNotEmpty) {
+    if (!disabledShake && active && _snapshot.isNotEmpty) {
       _pendingFix = _acquire();
     }
   }

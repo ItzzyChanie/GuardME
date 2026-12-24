@@ -18,12 +18,13 @@ class Dashboard extends StatelessWidget {
     required this.setMode,
     required this.contacts,
     required this.count,
+    this.countdownSeconds = 3,
     required this.tips,
   });
   final VoidCallback activate, contacts, tips;
   final bool authorized, testMode;
   final ValueChanged<bool>? setMode;
-  final int count;
+  final int count, countdownSeconds;
 
   @override
   Widget build(BuildContext context) => SingleChildScrollView(
@@ -31,36 +32,9 @@ class Dashboard extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        panel([const GuardianPanel()], padding: 22, radius: 24),
-        const SizedBox(height: 40),
-        Center(
-          child: Container(
-            width: 192,
-            height: 192,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: red.withValues(alpha: .15),
-                  blurRadius: 32,
-                  spreadRadius: 5,
-                ),
-              ],
-            ),
-            child: FilledButton(
-              onPressed: activate,
-              style: FilledButton.styleFrom(
-                backgroundColor: red,
-                shape: const CircleBorder(),
-                padding: EdgeInsets.zero,
-              ),
-              child: const Text(
-                'SOS',
-                style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-              ),
-            ),
-          ),
-        ),
+        panel([const GuardianPanel()], padding: 14, radius: 22),
+        const SizedBox(height: 24),
+        Center(child: _SosButton(activate)),
         const SizedBox(height: 24),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -72,9 +46,9 @@ class Dashboard extends StatelessWidget {
                 : authorized
                 ? kDebugMode
                       ? profileD3
-                            ? 'SOS sends real Profile D3 test SMS. 3-second countdown. Simulated timeout, real saved coordinates only.'
-                            : 'SOS sends real Profile D test SMS after 3 seconds. Includes coordinates if available.'
-                      : 'SOS sends real SMS after 3 seconds with location if available.'
+                            ? 'SOS sends real Profile D3 test SMS. $countdownSeconds-second countdown. Simulated timeout, real saved coordinates only.'
+                            : 'SOS sends real Profile D test SMS after $countdownSeconds seconds. Includes coordinates if available.'
+                      : 'SOS sends real SMS after $countdownSeconds seconds with location if available.'
                 : 'Automatic Emergency SMS is disabled.',
             style: labelStyle,
             textAlign: TextAlign.center,
@@ -89,6 +63,7 @@ class Dashboard extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+
         ListenableBuilder(
           listenable: History.instance,
           builder: (context, _) {
@@ -137,10 +112,10 @@ class Dashboard extends StatelessWidget {
                                 Text(
                                   item.$4,
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 11,
+                                  style: TextStyle(
+                                    fontSize: 13,
                                     height: 1.5,
-                                    color: muted,
+                                    color: accent(context, muted),
                                   ),
                                 ),
                               ], padding: 12),
@@ -250,6 +225,12 @@ const dailyTips = [
   'Plan where to meet if your group takes different routes.',
   'Review your emergency contact list after changing phones.',
   'Let someone you trust know when you reach your destination.',
+  'When thunder starts, get indoors. Wait 30 minutes after the last thunder before going out.',
+  'Identify a sturdy table where you could shelter during an earthquake.',
+  'At the beach, check where the nearest uphill evacuation route begins.',
+  'Agree on a place outside your home to meet after a fire.',
+  'Confusion after exposure to extreme heat is an emergency. Call 911 and start cooling.',
+  'Wash animal bites with soap and running water for at least 15 minutes and seek urgent medical care.',
 ];
 
 String tipForDate(DateTime local) {
@@ -303,4 +284,93 @@ class _DailyTipState extends State<DailyTip> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) =>
       Text(tip, style: titleStyle.copyWith(color: Colors.white));
+}
+
+class _SosButton extends StatefulWidget {
+  const _SosButton(this.activate);
+  final VoidCallback activate;
+  @override
+  State<_SosButton> createState() => _SosButtonState();
+}
+
+class _SosButtonState extends State<_SosButton> {
+  bool pressed = false;
+  @override
+  Widget build(BuildContext context) {
+    final size = (MediaQuery.sizeOf(context).height * .32).clamp(214.0, 270.0);
+    return Listener(
+      onPointerDown: (_) => setState(() => pressed = true),
+      onPointerUp: (_) => setState(() => pressed = false),
+      onPointerCancel: (_) => setState(() => pressed = false),
+      child: SizedBox.square(
+        dimension: size,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xff920b1a),
+            border: Border.all(color: const Color(0xffffd5d5), width: 5),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x44ba1a1a),
+                offset: Offset(0, 10),
+                blurRadius: 18,
+              ),
+            ],
+          ),
+          child: AnimatedPadding(
+            duration: const Duration(milliseconds: 85),
+            padding: EdgeInsets.fromLTRB(
+              7,
+              pressed ? 12 : 6,
+              7,
+              pressed ? 9 : 15,
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xffff7777), width: 2),
+                gradient: const RadialGradient(
+                  center: Alignment(-.3, -.64),
+                  radius: .92,
+                  colors: [
+                    Color(0xffff5555),
+                    Color(0xffdc1825),
+                    Color(0xffb6081c),
+                  ],
+                  stops: [0, .58, 1],
+                ),
+              ),
+              child: FilledButton(
+                onPressed: widget.activate,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.transparent,
+                  foregroundColor: Colors.white,
+                  shape: const CircleBorder(),
+                  padding: const EdgeInsets.all(18),
+                ),
+                child: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'SOS',
+                    style: TextStyle(
+                      fontSize: 48,
+                      letterSpacing: 2,
+                      fontWeight: FontWeight.w800,
+                      shadows: [
+                        Shadow(
+                          color: Color(0x77000000),
+                          offset: Offset(0, 3),
+                          blurRadius: 3,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

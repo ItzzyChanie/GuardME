@@ -185,6 +185,7 @@ class LockedTileConfirmation : TileConfirmation()
 
 open class TileConfirmation : SosHost() {
     private var valid = false
+    private var minimum = 3000L
     private var started: Long? = null
     private var bound: String? = null
     private var aboveLock = false
@@ -275,6 +276,7 @@ open class TileConfirmation : SosHost() {
                         Tap.record("frame visible=${visible()}")
                         if (!valid || started != null || ready != null) result.success(false)
                         else {
+                            minimum = countdownMs(call.arguments)
                             ready = result
                             handler.postDelayed(startWhenFocused, 300)
                         }
@@ -292,7 +294,7 @@ open class TileConfirmation : SosHost() {
     fun canSubmit(event: String): Boolean {
         val start = started ?: return false
         if (this is WidgetConfirmation && !acceptsTap(false)) return false
-        if (!visible() || SystemClock.elapsedRealtime() - start !in 3000L..30000L) return false
+        if (!visible() || SystemClock.elapsedRealtime() - start !in minimum..(minimum + 27000L)) return false
         if (bound == null) bound = event
         return bound == event
     }
