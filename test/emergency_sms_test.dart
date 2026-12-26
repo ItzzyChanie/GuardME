@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:guardme/services/link_free_sms.dart';
 import 'package:guardme/services/history.dart';
@@ -138,6 +139,58 @@ void main() {
       return {'key': key, 'parts': results[key]!.length};
     });
   });
+  test(
+    'bounded check only for authorized shake radio failures without cooldown',
+    () {
+      for (final service in ['radio', 'service']) {
+        final offline = {...status, 'service': service};
+        expect(shouldRecheck(SosTrigger.shake, offline), isTrue);
+        expect(shouldRecheck(SosTrigger.manual, offline), isFalse);
+        expect(
+          shouldRecheck(SosTrigger.shake, {...offline, 'waitMs': 1}),
+          isFalse,
+        );
+        expect(
+          shouldRecheck(SosTrigger.shake, {...offline, 'permission': 'denied'}),
+          isFalse,
+        );
+      }
+      expect(shouldRecheck(SosTrigger.shake, status), isFalse);
+      expect(shouldRecheck(SosTrigger.shake, {}), isFalse);
+    },
+  );
+  testWidgets(
+    'recheck respects cancellation, time limit, SIM changes and recovery',
+    (t) async {
+      final initial = {...status, 'service': 'radio'};
+      var count = 0;
+      Future<Map<String, dynamic>> check() async {
+        count++;
+        return status;
+      }
+
+      final cancelled = recheckService(initial, () => true, check);
+      final recovered = recheckService(initial, () => false, check);
+      final changed = recheckService(
+        initial,
+        () => false,
+        () async => {...status, 'sub': 3},
+      );
+      final timeout = recheckService(
+        initial,
+        () => false,
+        () => Completer<Map<String, dynamic>>().future,
+      );
+      await t.pump(const Duration(milliseconds: 250));
+      expect(await cancelled, initial);
+      expect(await recovered, status);
+      expect((await changed)['service'], 'subscription');
+      expect(count, 1);
+      await t.pump(const Duration(milliseconds: 500));
+      expect(await timeout, initial);
+      expect(calls, isEmpty);
+    },
+  );
   tearDown(() => platform.setMockMethodCallHandler(smsChannel, null));
   testWidgets(
     'late Android result updates open SOS and Home once without retry',

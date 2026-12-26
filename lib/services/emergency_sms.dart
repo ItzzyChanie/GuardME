@@ -339,6 +339,34 @@ class SmsOutcome {
   }
 }
 
+// Recheck only an explicit transient failure, once before any submission.
+// A SIM-ready result needs no optional registration or signal information.
+bool shouldRecheck(SosTrigger trigger, Map<String, dynamic> status) =>
+    trigger == SosTrigger.shake &&
+    status['permission'] == 'granted' &&
+    (status['waitMs'] ?? 0) == 0 &&
+    (status['service'] == 'radio' || status['service'] == 'service');
+
+Future<Map<String, dynamic>> recheckService(
+  Map<String, dynamic> initial,
+  bool Function() stopped,
+  Future<Map<String, dynamic>> Function() check,
+) async {
+  await Future<void>.delayed(const Duration(milliseconds: 250));
+  if (stopped()) return initial;
+  final next = await check().timeout(
+    const Duration(milliseconds: 500),
+    onTimeout: () => <String, dynamic>{},
+  );
+  if (next.isEmpty) return initial;
+  if (initial['sub'] != null &&
+      next['sub'] != initial['sub'] &&
+      next['permission'] == 'granted') {
+    return {...next, 'service': 'subscription'};
+  }
+  return next;
+}
+
 class AndroidSmsDispatcher implements SosDispatcher {
   AndroidSmsDispatcher(
     this.read,
@@ -376,6 +404,7 @@ class AndroidSmsDispatcher implements SosDispatcher {
     final numbers = <String>{};
     int? subscription;
     int? cooldownSeconds;
+    var rechecked = false;
     for (final contact in payload.recipients) {
       final row = SmsOutcome(contact);
       outcomes.add(row);
@@ -399,7 +428,22 @@ class AndroidSmsDispatcher implements SosDispatcher {
           row.issue = 'disabled';
           continue;
         }
-        final status = await smsStatus(event: payload.id);
+        var status = await smsStatus(event: payload.id);
+        if (!rechecked &&
+            !submitted &&
+            !stopped &&
+            shouldRecheck(payload.trigger, status)) {
+          rechecked = true;
+          status = await recheckService(
+            status,
+            () => stopped,
+            () => smsStatus(event: payload.id),
+          );
+        }
+        if (stopped) {
+          row.issue = 'cancelled';
+          continue;
+        }
         final wait = status['waitMs'] as int? ?? 0;
         if (wait > 0) {
           row.issue = 'cooldown';
