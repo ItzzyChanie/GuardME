@@ -15,3 +15,6 @@ internal fun <T> routeSms(count: Int, sent: List<T>, delivery: List<T>,
     require(count > 0 && sent.size == count && delivery.size == count)
     if (count == 1) single() else multi()
 }
+
+internal fun fitsEmergencySms(parts: Int, encoding: String, units: Int) =
+    parts == 1 && encoding == "7-bit" && units in 1..155

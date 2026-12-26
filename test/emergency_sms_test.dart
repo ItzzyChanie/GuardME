@@ -626,7 +626,7 @@ void main() {
       speedAccuracy: 0,
     );
     final short = emergencyMessage(t, p);
-    expect(short.length, lessThanOrEqualTo(160));
+    expect(short.length, lessThanOrEqualTo(155));
     expect(short, startsWith(emergencyOpening));
     expect(short, contains('14m'));
     final cached = emergencyMessage(
@@ -752,7 +752,7 @@ void main() {
     final body = profileD(fix, DateTime.utc(2026, 12, 31, 15, 59));
     expect(body, contains('Last known: 300s ago. Approx. Accuracy: 5000m.'));
     expect(body, contains('Latitude: -89.999990, Longitude: -179.999990'));
-    expect(body.length, lessThanOrEqualTo(160));
+    expect(body.length, lessThanOrEqualTo(155));
   });
 
   test(

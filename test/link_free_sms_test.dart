@@ -19,6 +19,30 @@ void main() {
         speedAccuracy: 0,
       );
   const opening = 'GUARDME SOS! I need help. Call me now.';
+  test('GSM extensions use two units and Unicode cannot pass as GSM', () {
+    expect(smsSeptets(r'^{}\[~]|€'), 18);
+    expect(smsSeptets('🙂'), isNull);
+    expect(smsSeptets('A' * 153 + '^'), 155);
+    expect(smsSeptets('A' * 154 + '^'), 156);
+  });
+  test('complete timestamp and maximum fix survive production limit', () {
+    for (final p in [null, fix(-90, -180, 5000), fix(90, 180, 0.1)]) {
+      for (final age in [null, const Duration(seconds: 300)]) {
+        final body = emergencyMessage(
+          activation,
+          p,
+          cachedAge: age,
+          approximate: true,
+        );
+        expect(smsSeptets(body)!, lessThanOrEqualTo(155));
+        expect(body, endsWith(smsTimestamp(activation)));
+        if (p != null) {
+          expect(body, contains(coordinates(p)));
+          expect(body, contains('${p.accuracy.ceil()}m'));
+        }
+      }
+    }
+  });
   test('four release activations share the complete link-free body', () {
     for (final trigger in [
       SosTrigger.manual,
@@ -87,7 +111,7 @@ void main() {
       expect(body, contains('Approx.'));
       expect(body, contains('5000m'));
       expect(body, contains('12:30'));
-      expect(body.length, lessThanOrEqualTo(160));
+      expect(body.length, lessThanOrEqualTo(155));
     },
   );
   test('all templates use basic GSM characters and contain no links', () {
@@ -129,7 +153,7 @@ void main() {
       expect(body, startsWith(opening));
       expect(body, contains('Fresh'));
       expect(body, contains('20m'));
-      expect(body.length, lessThanOrEqualTo(160));
+      expect(body.length, lessThanOrEqualTo(155));
     },
   );
 

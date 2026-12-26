@@ -39,6 +39,25 @@ String coordinates(Position p) {
   return 'GPS: Latitude: ${p.latitude.toStringAsFixed(6)}, Longitude: ${p.longitude.toStringAsFixed(6)}';
 }
 
+// Count septets for the formatter's restricted GSM alphabet. Reject other
+// text rather than guessing a Unicode or national language encoding.
+int? smsSeptets(String text) {
+  var units = 0;
+  final basic = RegExp(r'^[A-Za-z0-9 !.,:+\n-]$');
+  for (final char in text.split('')) {
+    if (basic.hasMatch(char)) {
+      units++;
+    } else if (r'^{}\[~]|€'.contains(char) || char == '\f') {
+      units += 2;
+    } else {
+      return null;
+    }
+  }
+  return units;
+}
+
+const maxSmsUnits = 155;
+
 // Only basic GSM characters. Android also checks the actual segment count.
 String linkFreeMessage(
   DateTime activation,
@@ -72,12 +91,9 @@ String linkFreeMessage(
     '$prefix$status\n$stamp',
     '$prefix${status.replaceFirst("Accuracy: ", "Acc: ").replaceFirst(" fix: ", ": ")} $stamp',
     '$prefix$short $stamp',
-    '$prefix$short ${smsTimestamp(activation, compact: true)}',
-    '$prefix$short ${RegExp(r"\d\d:\d\d").firstMatch(stamp)![0]}',
-    '$prefix$short',
   ];
   return variants.firstWhere(
-    (s) => s.length <= 160,
-    orElse: () => '$opening\nGPS: Location unavailable.\n$stamp',
+    (s) => (smsSeptets(s) ?? maxSmsUnits + 1) <= maxSmsUnits,
+    orElse: () => throw const FormatException('SMS exceeds encoded budget'),
   );
 }

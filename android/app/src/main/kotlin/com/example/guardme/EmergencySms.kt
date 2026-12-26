@@ -177,7 +177,7 @@ class EmergencySms(private val activity: SosHost) {
         if (sub < 0 || sub == Int.MAX_VALUE || sub != call.argument<Int>("sub")) return blocked("subscription")
         val manager = managerFor(sub) ?: return blocked("unsupported")
         val parts = splitSms(manager, body)
-        if (parts.size != 1 || encodingOf(body) != "7-bit") return blocked("encoding")
+        if (!fitsEmergencySms(parts.size, encodingOf(body), unitsOf(body))) return blocked("encoding")
         val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
             .digest("$event:$phone".toByteArray()).contentToString()
         if (!consumed.add("$event:$recipient") || !consumed.add(fingerprint)) return blocked("duplicate")

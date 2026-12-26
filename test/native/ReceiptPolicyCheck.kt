@@ -1,6 +1,11 @@
 package com.example.guardme
 
 fun main() {
+    check(fitsEmergencySms(1, "7-bit", 155))
+    check(!fitsEmergencySms(1, "7-bit", 156))
+    check(!fitsEmergencySms(1, "16-bit", 50))
+    check(!fitsEmergencySms(2, "7-bit", 150))
+    check(!fitsEmergencySms(1, "7-bit", 0))
     check(acceptReceipt("sent", null, -1))
     check(!acceptReceipt("sent", -1, 1))
     check(!acceptReceipt("delivery", null, null))
