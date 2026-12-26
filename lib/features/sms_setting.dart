@@ -41,6 +41,92 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
     if (mounted) setState(() => status = value);
   }
 
+  String? outcome;
+  bool get eligible =>
+      enabled &&
+      !widget.settings().testMode &&
+      widget.settings().recipients.isNotEmpty &&
+      status['permission'] == 'granted';
+
+  Future<void> testSms() async {
+    if (busy || !eligible) return;
+    setState(() {
+      busy = true;
+      outcome = null;
+    });
+    try {
+      final person = await showDialog<TrustedContact>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Choose one trusted contact'),
+          children: [
+            for (final c in widget.settings().recipients)
+              SimpleDialogOption(
+                onPressed: () {
+                  if (ModalRoute.of(ctx)?.isCurrent == true) {
+                    Navigator.pop(ctx, c);
+                  }
+                },
+                child: Text('${c.name} - ${c.phone}'),
+              ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || person == null) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Real test SMS?'),
+          scrollable: true,
+          content: Text(
+            'Open a draft for ${person.name} (${person.phone}) without location. This is not a simulation. Choose SMS and your SOS SIM in Messages. Tapping Send may use your balance or SMS allowance.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () {
+                if (ModalRoute.of(ctx)?.isCurrent == true) {
+                  Navigator.pop(ctx, true);
+                }
+              },
+              child: const Text('Open Messages'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      await refresh();
+      if (!mounted) return;
+      final phone = TrustedContact.normalizePhone(person.phone);
+      if (!eligible ||
+          phone == null ||
+          !widget.settings().recipients.any(
+            (c) => c.id == person.id && c.phone == person.phone,
+          )) {
+        outcome =
+            'Check permission, Test Mode and contact selection. No draft opened.';
+        return;
+      }
+      final result =
+          await SafetyCommunication(testMode: widget.settings().testMode).sms(
+            phone,
+            '[GuardME Test] No emergency. Please reply to confirm you received this SMS.',
+          );
+      outcome = result == Handoff.opened
+          ? 'Messages opened. Submission and delivery unknown. Check Messages before trying again.'
+          : 'Could not open Messages. Check drafts before trying again.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> toggle(bool value) async {
     if (busy) return;
     setState(() => busy = true);
@@ -106,6 +192,17 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
         enabled,
         busy ? null : toggle,
       ),
+      TextButton(
+        onPressed: busy || !eligible ? null : testSms,
+        child: const Text('Send Test SMS'),
+      ),
+      if (widget.settings().testMode)
+        const Text('Test Mode · Real test SMS disabled.')
+      else if (!eligible)
+        const Text(
+          'Requires SMS authorization, permission and a selected valid contact.',
+        ),
+      if (outcome != null) Text(outcome!),
       if (status['service'] == 'ready')
         Text('${smsSimLabel(status)} · Coverage unknown'),
       if (kDebugMode && showEngineeringChecks)
