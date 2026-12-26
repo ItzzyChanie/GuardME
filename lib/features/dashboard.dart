@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'guardian.dart';
+import 'arrivals_page.dart';
+import '../services/arrivals.dart';
 import '../services/history.dart';
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +10,26 @@ import '../ui.dart';
 import '../services/safety_location.dart' show profileD3;
 
 part 'history_view.dart';
+
+Widget _metric(
+  BuildContext context,
+  IconData icon,
+  Color color,
+  String value,
+  String label,
+) => panel([
+  Icon(icon, color: accent(context, color), size: 19),
+  const SizedBox(height: 5),
+  FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Text(value, style: titleStyle, textAlign: TextAlign.center),
+  ),
+  Text(
+    label,
+    textAlign: TextAlign.center,
+    style: TextStyle(fontSize: 13, height: 1.5, color: accent(context, muted)),
+  ),
+], padding: 12);
 
 class Dashboard extends StatelessWidget {
   const Dashboard({
@@ -65,63 +87,60 @@ class Dashboard extends StatelessWidget {
         const SizedBox(height: 12),
 
         ListenableBuilder(
-          listenable: History.instance,
+          listenable: Listenable.merge([History.instance, ArrivalLog.shared]),
           builder: (context, _) {
             final history = History.instance;
+            final arrivals = ArrivalLog.shared;
+            void showArrivals() =>
+                openPage(context, ArrivalsPage(log: arrivals));
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                section('Safety Analytics', action: badge('Limited')),
+                section(
+                  'Safety Analytics',
+                  action: TextButton.icon(
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Check in'),
+                    onPressed: showArrivals,
+                  ),
+                ),
                 const SizedBox(height: 16),
                 IntrinsicHeight(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final item in [
-                        (
-                          Icons.check_circle_outline,
-                          green,
-                          '—',
-                          'Safe Arrivals',
-                          'Safe arrivals are not tracked yet.',
-                        ),
-                        (
-                          Icons.send_outlined,
-                          violet,
-                          history.available ? history.sent.toString() : '—',
-                          'Alerts Sent',
-                          'Production alerts with at least one successful SMS send. Delivery is tracked separately.',
-                        ),
-                      ])
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Tooltip(
-                              message: item.$5,
-                              child: panel([
-                                Icon(item.$1, color: item.$2, size: 19),
-                                const SizedBox(height: 5),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    item.$3,
-                                    style: titleStyle,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                                Text(
-                                  item.$4,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    height: 1.5,
-                                    color: accent(context, muted),
-                                  ),
-                                ),
-                              ], padding: 12),
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          child: InkWell(
+                            onTap: showArrivals,
+                            borderRadius: BorderRadius.circular(20),
+                            child: _metric(
+                              context,
+                              Icons.check_circle_outline,
+                              green,
+                              arrivals.entries?.length.toString() ?? '\u2014',
+                              'Safe Arrivals',
                             ),
                           ),
                         ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Tooltip(
+                          message:
+                              'Production alerts with at least one successful SMS send. Delivery is tracked separately.',
+                          child: _metric(
+                            context,
+                            Icons.send_outlined,
+                            violet,
+                            history.available
+                                ? history.sent.toString()
+                                : '\u2014',
+                            'Alerts Sent',
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
