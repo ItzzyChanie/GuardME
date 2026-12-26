@@ -91,7 +91,14 @@ void main() {
     await tester.pumpAndSettle();
     await tap('Home');
     expect(find.text('Automatic Emergency SMS is disabled.'), findsNothing);
-    expect(find.text('1 trusted contact selected.'), findsOneWidget);
+    final contactCount = find.text('1 trusted contact selected.');
+    final scrollHint = find.byTooltip('Scroll to Safety Analytics');
+    expect(contactCount, findsOneWidget);
+    expect(scrollHint, findsOneWidget);
+    expect(
+      tester.getTopLeft(scrollHint).dy,
+      greaterThan(tester.getBottomLeft(contactCount).dy),
+    );
     expect(storage.settings.testMode, isFalse);
     expect(calls, isEmpty);
   });

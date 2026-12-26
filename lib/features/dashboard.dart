@@ -31,7 +31,92 @@ Widget _metric(
   ),
 ], padding: 12);
 
-class Dashboard extends StatelessWidget {
+class _AnalyticsArrow extends StatefulWidget {
+  const _AnalyticsArrow({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  State<_AnalyticsArrow> createState() => _AnalyticsArrowState();
+}
+
+class _AnalyticsArrowState extends State<_AnalyticsArrow>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final animation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 800),
+  );
+  Timer? cue;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => syncCue();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  bool visible = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    visible =
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    syncCue();
+  }
+
+  void syncCue() {
+    cue?.cancel();
+    if (!visible ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      animation.reset();
+      return;
+    }
+    cue = Timer.periodic(
+      const Duration(milliseconds: 1500),
+      (_) => animation.forward(from: 0),
+    );
+  }
+
+  @override
+  void dispose() {
+    cue?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    animation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SlideTransition(
+    position: TweenSequence<Offset>([
+      TweenSequenceItem(
+        tween: Tween(
+          begin: Offset.zero,
+          end: const Offset(0, .14),
+        ).chain(CurveTween(curve: Curves.easeInOut)),
+        weight: 1,
+      ),
+      TweenSequenceItem(
+        tween: Tween(
+          begin: const Offset(0, .14),
+          end: Offset.zero,
+        ).chain(CurveTween(curve: Curves.easeInOut)),
+        weight: 1,
+      ),
+    ]).animate(animation),
+    child: IconButton.filledTonal(
+      tooltip: 'Scroll to Safety Analytics',
+      iconSize: 28,
+      onPressed: widget.onPressed,
+      icon: const Icon(Icons.keyboard_arrow_down_rounded),
+    ),
+  );
+}
+
+class Dashboard extends StatefulWidget {
   const Dashboard({
     super.key,
     required this.activate,
@@ -49,28 +134,49 @@ class Dashboard extends StatelessWidget {
   final int count, countdownSeconds;
 
   @override
+  State<Dashboard> createState() => _DashboardState();
+}
+
+class _DashboardState extends State<Dashboard> {
+  final analytics = GlobalKey();
+
+  void scrollToAnalytics() {
+    final target = analytics.currentContext;
+    if (target == null) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        target,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 420),
+        curve: Curves.easeInOutCubic,
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) => SingleChildScrollView(
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        panel([const GuardianPanel()], padding: 14, radius: 22),
-        const SizedBox(height: 24),
-        Center(child: _SosButton(activate)),
-        const SizedBox(height: 24),
+        panel([const GuardianPanel()], padding: 8, radius: 22),
+        const SizedBox(height: 8),
+        Center(child: _SosButton(widget.activate)),
+        const SizedBox(height: 8),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Text(
-            testMode
+            widget.testMode
                 ? 'SOS simulation · Uses location if allowed. No SMS sent.'
-                : authorized && count == 0
+                : widget.authorized && widget.count == 0
                 ? 'Select a trusted contact to receive SOS messages.'
-                : authorized
+                : widget.authorized
                 ? kDebugMode
                       ? profileD3
-                            ? 'SOS sends real Profile D3 test SMS. $countdownSeconds-second countdown. Simulated timeout, real saved coordinates only.'
-                            : 'SOS sends real Profile D test SMS after $countdownSeconds seconds. Includes coordinates if available.'
-                      : 'SOS sends real SMS after $countdownSeconds seconds with location if available.'
+                            ? 'SOS sends real Profile D3 test SMS. ${widget.countdownSeconds}-second countdown. Simulated timeout, real saved coordinates only.'
+                            : 'SOS sends real Profile D test SMS after ${widget.countdownSeconds} seconds. Includes coordinates if available.'
+                      : 'SOS sends real SMS after ${widget.countdownSeconds} seconds with location if available.'
                 : 'Automatic Emergency SMS is disabled.',
             style: labelStyle,
             textAlign: TextAlign.center,
@@ -82,15 +188,15 @@ class Dashboard extends StatelessWidget {
           textAlign: TextAlign.center,
         ),
         TextButton(
-          onPressed: contacts,
+          onPressed: widget.contacts,
           child: Text(
-            count == 0
+            widget.count == 0
                 ? 'No SOS contacts selected. Tap to set up.'
-                : '$count trusted ${count == 1 ? "contact" : "contacts"} selected.',
+                : '${widget.count} trusted ${widget.count == 1 ? "contact" : "contacts"} selected.',
           ),
         ),
-        const SizedBox(height: 12),
-
+        Center(child: _AnalyticsArrow(onPressed: scrollToAnalytics)),
+        const SizedBox(height: 8),
         ListenableBuilder(
           listenable: Listenable.merge([History.instance, ArrivalLog.shared]),
           builder: (context, _) {
@@ -101,12 +207,15 @@ class Dashboard extends StatelessWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                section(
-                  'Safety Analytics',
-                  action: TextButton.icon(
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Check in'),
-                    onPressed: showArrivals,
+                KeyedSubtree(
+                  key: analytics,
+                  child: section(
+                    'Safety Analytics',
+                    action: TextButton.icon(
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Check in'),
+                      onPressed: showArrivals,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -173,7 +282,7 @@ class Dashboard extends StatelessWidget {
         ),
         const SizedBox(height: 28),
         InkWell(
-          onTap: tips,
+          onTap: widget.tips,
           child: panel(
             [
               const Row(
@@ -200,8 +309,8 @@ class Dashboard extends StatelessWidget {
         ),
         const SizedBox(height: 20),
         SwitchListTile(
-          value: testMode,
-          onChanged: setMode,
+          value: widget.testMode,
+          onChanged: widget.setMode,
           title: const Text('Test mode'),
           subtitle: const Text(
             kDebugMode

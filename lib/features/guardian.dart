@@ -172,6 +172,27 @@ class _GuardianPanelState extends State<GuardianPanel>
         ],
       );
     }
+    final items = [
+      (
+        Icons.shield_outlined,
+        'Background Protection',
+        running ? 'On' : 'Off',
+        running,
+      ),
+      (Icons.mic_none, 'Voice Detection', 'Unavailable', false),
+      (
+        Icons.sensors,
+        'Motion Detection',
+        !available
+            ? 'Unavailable'
+            : active
+            ? 'On'
+            : paused
+            ? 'Waiting'
+            : 'Off',
+        active,
+      ),
+    ];
     final status = !available
         ? 'Unavailable'
         : active
@@ -193,57 +214,49 @@ class _GuardianPanelState extends State<GuardianPanel>
               ),
             ),
             const SizedBox(width: 8),
-            Flexible(
+            Expanded(
               child: FittedBox(
+                alignment: Alignment.centerRight,
                 fit: BoxFit.scaleDown,
                 child: badge(status, color: active ? green : muted),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final item in [
-                (
-                  Icons.shield_outlined,
-                  'Background Protection',
-                  running ? 'On' : 'Off',
-                  running,
-                ),
-                (Icons.mic_none, 'Voice Detection', 'Unavailable', false),
-                (
-                  Icons.sensors,
-                  'Motion Detection',
-                  !available
-                      ? 'Unavailable'
-                      : active
-                      ? 'On'
-                      : paused
-                      ? 'Waiting'
-                      : 'Off',
-                  active,
-                ),
-              ])
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const gap = 8.0;
+            final textScale = MediaQuery.textScalerOf(context).scale(13) / 13;
+            final compact = constraints.maxWidth >= 270 * textScale;
+            final columns = compact
+                ? 3
+                : constraints.maxWidth >= 190 * textScale
+                ? 2
+                : 1;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final item in items)
+                  SizedBox(
+                    width:
+                        (constraints.maxWidth - gap * (columns - 1)) / columns,
                     child: panel(
                       [
                         Icon(item.$1, color: accent(context, blue)),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 4),
                         FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            item.$2.replaceFirst(' ', '\n'),
-                            semanticsLabel: item.$2,
+                            columns == 1
+                                ? item.$2
+                                : item.$2.replaceFirst(' ', '\n'),
+                            semanticsLabel: item.$2.replaceFirst('\n', ' '),
                             textAlign: TextAlign.center,
                             style: labelStyle.copyWith(fontSize: 13),
                           ),
                         ),
-                        const Spacer(),
                         const SizedBox(height: 4),
                         FittedBox(
                           fit: BoxFit.scaleDown,
@@ -257,14 +270,14 @@ class _GuardianPanelState extends State<GuardianPanel>
                           ),
                         ),
                       ],
-                      padding: 7,
+                      padding: compact ? 5 : 8,
                       color: soft,
                       radius: 12,
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
         if (interrupted || (motion && background && !running))
           Padding(
