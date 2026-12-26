@@ -40,6 +40,18 @@ void main() {
         smsReadiness({'permission': 'granted', 'service': 'ready'}),
         contains('Coverage unknown'),
       );
+      expect(
+        smsReadiness({'service': 'ready', 'simSlot': 2, 'carrier': 'Example'}),
+        contains('SIM 2 · Example · Coverage unknown'),
+      );
+      expect(
+        smsReadiness({'service': 'ready', 'simSlot': -1}),
+        contains('slot unknown'),
+      );
+      expect(
+        smsReadiness({'service': 'radio', 'carrier': 'Example'}),
+        isNot(contains('Example')),
+      );
       expect(smsReadiness({}), contains('unknown'));
     },
   );

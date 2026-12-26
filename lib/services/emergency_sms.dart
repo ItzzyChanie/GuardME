@@ -1,5 +1,14 @@
 part of 'sos_coordinator.dart';
 
+String smsSimLabel(Map<String, dynamic> status) {
+  final slot = status['simSlot'];
+  final carrier = status['carrier'];
+  final label = slot is int && slot > 0
+      ? 'Default SMS SIM $slot'
+      : 'Default SMS SIM (slot unknown)';
+  return '$label · ${carrier is String && carrier.trim().isNotEmpty ? carrier.trim() : "Carrier unknown"}';
+}
+
 enum SmsProfile { basic, location, multipart }
 
 const profileA = '$testHeader Basic SMS test.';

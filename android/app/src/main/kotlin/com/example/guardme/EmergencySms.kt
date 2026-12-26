@@ -79,8 +79,23 @@ class EmergencySms(private val activity: SosHost) {
 
     private fun waitMs(event: String?) = activity.remainingGap(event)
 
-    private fun status(event: String? = null) = mapOf("waitMs" to waitMs(event), "permission" to permissionState(), "service" to service(),
-        "sub" to SubscriptionManager.getDefaultSmsSubscriptionId())
+    private fun status(event: String? = null): Map<String, Any> {
+        val sub = SubscriptionManager.getDefaultSmsSubscriptionId()
+        val state = service()
+        val result = mutableMapOf<String, Any>("waitMs" to waitMs(event),
+            "permission" to permissionState(), "service" to state, "sub" to sub)
+        // Display hints only. Never enumerate subscriptions or infer coverage.
+        if (event == null && sub >= 0 && sub != Int.MAX_VALUE && state == "ready") {
+            if (Build.VERSION.SDK_INT >= 29) runCatching {
+                SubscriptionManager.getSlotIndex(sub).takeIf { it >= 0 }?.let { result["simSlot"] = it + 1 }
+            }
+            runCatching {
+                activity.getSystemService(TelephonyManager::class.java)?.createForSubscriptionId(sub)
+                    ?.simOperatorName?.trim()?.takeIf { it.isNotEmpty() }?.let { result["carrier"] = it }
+            }
+        }
+        return result
+    }
 
     fun permissionResult(code: Int): Boolean {
         if (code != 4812) return false

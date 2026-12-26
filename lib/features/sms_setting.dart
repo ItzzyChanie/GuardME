@@ -106,6 +106,8 @@ class _SmsSettingState extends State<SmsSetting> with WidgetsBindingObserver {
         enabled,
         busy ? null : toggle,
       ),
+      if (status['service'] == 'ready')
+        Text('${smsSimLabel(status)} · Coverage unknown'),
       if (kDebugMode && showEngineeringChecks)
         FutureBuilder<List<String>>(
           future: probe,

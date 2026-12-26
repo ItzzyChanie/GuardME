@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'guardian.dart';
-import '../services/sos_coordinator.dart' show smsChannel;
+import '../services/sos_coordinator.dart' show smsChannel, smsSimLabel;
 import 'arrivals_page.dart';
 import '../services/arrivals.dart';
 import '../services/history.dart';
@@ -39,7 +39,7 @@ String smsReadiness(Map<String, dynamic> status) {
     _ => 'SMS permission unknown',
   };
   final service = switch (status['service']) {
-    'ready' => 'Default SMS SIM ready · Coverage unknown',
+    'ready' => '${smsSimLabel(status)} · Coverage unknown',
     'radio' => 'Airplane mode or radio off',
     'service' => 'No cellular service',
     'subscription' || 'sim' => 'Default SMS SIM unavailable',
