@@ -357,7 +357,8 @@ class SosCoordinator extends ChangeNotifier {
               // Observers cannot change submission state or expose payloads.
             }
           }
-          if (!_disposed && sms.submitted) {
+          // Shortcut hosts can record but cannot load encrypted history.
+          if (!_disposed && sms.submitted && !isSosShortcut(trigger)) {
             _history = History.instance;
             _history!.addListener(_lateReport);
             _lateReport();
