@@ -205,7 +205,10 @@ class EmergencySms(private val activity: SosHost) {
                 { manager.sendMultipartTextMessage(phone, null, parts, sent, delivery) })
         } catch (_: SecurityException) {
             attempt.clear()
-            return blocked("restricted")
+            return mapOf("error" to "restricted", "exception" to "SecurityException")
+        } catch (_: IllegalArgumentException) {
+            attempt.clear()
+            return mapOf("error" to "invalid", "exception" to "IllegalArgumentException")
         }
         return attempt.metadata()
     }

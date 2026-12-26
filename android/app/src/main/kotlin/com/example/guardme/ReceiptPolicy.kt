@@ -9,3 +9,9 @@ internal fun acceptReceipt(kind: String, old: Int?, next: Int?): Boolean {
         else -> false
     }
 }
+
+internal fun <T> routeSms(count: Int, sent: List<T>, delivery: List<T>,
+                          single: () -> Unit, multi: () -> Unit) {
+    require(count > 0 && sent.size == count && delivery.size == count)
+    if (count == 1) single() else multi()
+}

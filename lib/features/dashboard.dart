@@ -76,6 +76,11 @@ class Dashboard extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
         ),
+        Text(
+          'Offline SOS uses standard SMS (requires ≥ ₱1.00 load or text promo).',
+          style: Theme.of(context).textTheme.bodySmall,
+          textAlign: TextAlign.center,
+        ),
         TextButton(
           onPressed: contacts,
           child: Text(
@@ -129,7 +134,7 @@ class Dashboard extends StatelessWidget {
                       Expanded(
                         child: Tooltip(
                           message:
-                              'Production alerts with at least one successful SMS send. Delivery is tracked separately.',
+                              'One per saved real alert with a confirmed SMS send. Deleting history changes this count.',
                           child: _metric(
                             context,
                             Icons.send_outlined,

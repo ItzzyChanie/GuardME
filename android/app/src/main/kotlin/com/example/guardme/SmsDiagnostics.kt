@@ -70,11 +70,13 @@ internal class SmsAttempt(
     fun callbacks(context: Context, kind: String) = ArrayList(parts.indices.map { index ->
         // Explicit non-exported target and fixed random URI. Android fills radio extras / PDU.
         val intent = Intent(context, SmsReceipt::class.java)
-            .setAction("com.example.guardme.SMS_RECEIPT")
+            .setPackage(context.packageName)
+            .setAction("${context.packageName}.SMS_RECEIPT.$key.$index.$kind")
             .setData(Uri.parse("guardme://sms/$key/$index/$kind/$event/$slot"))
         val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val once = if (kind == "sent") PendingIntent.FLAG_ONE_SHOT else 0
-        PendingIntent.getBroadcast(context, 0, intent, mutable or once).also { tokens.add(it) }
+        PendingIntent.getBroadcast(context.applicationContext, intent.action.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutable or once).also { tokens.add(it) }
     })
 
     fun clear() {
@@ -124,12 +126,6 @@ internal fun splitSms(manager: SmsManager, body: String): ArrayList<String> {
     val parts = manager.divideMessage(body)
     require(parts.isNotEmpty() && parts.joinToString("") == body)
     return parts
-}
-
-internal fun <T> routeSms(count: Int, sent: List<T>, delivery: List<T>,
-                          single: () -> Unit, multi: () -> Unit) {
-    require(count > 0 && sent.size == count && delivery.size == count)
-    if (count == 1) single() else multi()
 }
 
 internal fun validProductionSms(body: String): Boolean {

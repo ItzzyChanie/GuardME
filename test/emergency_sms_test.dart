@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:guardme/services/link_free_sms.dart';
+import 'package:guardme/services/history.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -61,6 +63,28 @@ void main() {
     recipients: contacts ?? [a],
     location: const LocationResult.missing(LocationIssue.timeout),
   );
+  test(
+    'carrier guidance distinguishes unconfirmed sends, service and delivery',
+    () {
+      final row = SmsOutcome(a)
+        ..parts = ['unknown']
+        ..finished = true;
+      expect(row.detail, loadGuidance);
+      row.parts = ['failed'];
+      row.callbacks[0] = {
+        'sent': {'code': 1},
+      };
+      expect(row.detail, loadGuidance);
+      row.callbacks.clear();
+      for (final reason in ['radio', 'service']) {
+        row.parts = [reason];
+        expect(row.detail, signalGuidance);
+      }
+      row.parts = ['sent'];
+      expect(row.detail, 'Sent. Delivery unconfirmed.');
+    },
+  );
+
   setUp(() {
     settings = live;
     calls.clear();
@@ -115,6 +139,151 @@ void main() {
     });
   });
   tearDown(() => platform.setMockMethodCallHandler(smsChannel, null));
+  testWidgets(
+    'late Android result updates open SOS and Home once without retry',
+    (tester) async {
+      settings = live.remove(b.id);
+      results[a.id] = ['waiting'];
+      platform.setMockMethodCallHandler(
+        History.channel,
+        (call) async => call.method == 'load' ? <String>[] : null,
+      );
+      addTearDown(
+        () => platform.setMockMethodCallHandler(History.channel, null),
+      );
+      final history = History.instance;
+      await tester.pump();
+      final sos = SosCoordinator(
+        contacts: settings.recipients,
+        readSettings: () async => settings,
+        expectedSub: 2,
+        testMode: false,
+        authorized: true,
+        location: SyntheticFix(),
+      )..start();
+      addTearDown(sos.dispose);
+      await tester.pump(const Duration(seconds: 3));
+      for (int i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 750));
+      }
+      expect(sos.state, SosState.unknown);
+      Future<void> report(int code) async {
+        final json = jsonEncode({
+          'id': sos.id,
+          'test': false,
+          'method': 'manual',
+          'active': false,
+          'created': sos.created.millisecondsSinceEpoch,
+          'state': 'unknown',
+          'issues': ['submitted'],
+          'receipts': {
+            '0': {'sent': code},
+          },
+        });
+        await platform.handlePlatformMessage(
+          History.channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('changed', json),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+      }
+
+      await report(-1);
+      await report(-1);
+      expect(sos.state, SosState.sent);
+      expect(history.sent, 1);
+      expect(calls, hasLength(1));
+    },
+  );
+  for (final trigger in [
+    SosTrigger.manual,
+    SosTrigger.shake,
+    SosTrigger.quickSettings,
+    SosTrigger.homeScreenWidget,
+  ]) {
+    testWidgets(
+      '$trigger one selected contact completes one simulated handoff',
+      (tester) async {
+        final one = live.remove(b.id).configure(testMode: true);
+        final sos = SosCoordinator(
+          trigger: trigger,
+          contacts: one.recipients,
+          readSettings: () async => one,
+          testMode: true,
+          authorized: true,
+          location: Missing(),
+        )..start();
+        sos.start();
+        await tester.pump(const Duration(seconds: 3));
+        expect(sos.state, SosState.simulated);
+        expect(sos.payload!.trigger, trigger);
+        expect(sos.payload!.recipients.single.id, a.id);
+        expect(calls, isEmpty);
+        sos.dispose();
+      },
+    );
+  }
+
+  testWidgets(
+    'single submission stops polling after six seconds, late modem error is final',
+    (tester) async {
+      settings = live.remove(b.id);
+      sender = AndroidSmsDispatcher(() async => settings, (_) {});
+      results[a.id] = ['waiting'];
+      final task = sender.dispatch(alert());
+      await tester.pump();
+      for (int i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 750));
+      }
+      expect(sender.outcomes.single.finished, isTrue);
+      await task;
+      expect(sender.result, SosState.unknown);
+      final row = sender.outcomes.single;
+      expect(row.reconcile(RecipientStatus('submitted', {'sent': 16})), isTrue);
+      expect(row.detail, contains('Modem error'));
+      expect(row.diagnostics, contains('Late Android result 16'));
+      expect(sender.result, SosState.failed);
+      expect(
+        row.reconcile(RecipientStatus('submitted', {'sent': -1})),
+        isFalse,
+      );
+      expect(calls.single.arguments['slot'], 0);
+      expect(calls.single.arguments['recipient'], a.id);
+    },
+  );
+
+  test(
+    'late send and delivery are distinct and can resolve an unknown result',
+    () {
+      final row = SmsOutcome(a)
+        ..key = 'test'
+        ..parts = ['unknown']
+        ..finished = true;
+      expect(
+        row.reconcile(RecipientStatus('submitted', {'delivery': 0})),
+        isFalse,
+      );
+      expect(row.sent, isFalse);
+      expect(row.reconcile(RecipientStatus('submitted', {'sent': -1})), isTrue);
+      expect(row.sent, isTrue);
+      expect(row.delivered, isFalse);
+      expect(
+        row.reconcile(
+          RecipientStatus('submitted', {'sent': -1, 'delivery': 0}),
+        ),
+        isTrue,
+      );
+      expect(row.delivered, isTrue);
+      expect(
+        row.reconcile(
+          RecipientStatus('submitted', {'sent': -1, 'delivery': 68}),
+        ),
+        isFalse,
+      );
+    },
+  );
   for (final mode in ['simulation', 'disabled', 'live']) {
     testWidgets('coordinator $mode and fresh restart', (tester) async {
       settings = live

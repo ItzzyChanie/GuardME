@@ -76,6 +76,7 @@ class RecipientStatus {
           ? 'Sent · Delivery pending'
           : 'Sent · Delivery unknown';
     }
+    if (receipt['sent'] == 16) return 'Send failed: modem error (Android 16)';
     if (receipt['sent'] != null) {
       return 'Send failed (Android ${receipt["sent"]})';
     }
@@ -102,61 +103,74 @@ class History extends ChangeNotifier {
   });
   Iterable<EmergencyEvent> get events => _ordered;
   EmergencyEvent? find(String id) => _events[id];
-  int sent = 0;
+  int get sent => _confirmed.length;
+  final _confirmed = <String>{};
   bool available = false;
   bool loading = true;
 
   void _remove(String id) {
     final old = _events.remove(id);
     if (old == null) return;
-    if (old.counted) sent--;
+    _confirmed.remove(id);
     _ordered.remove(old);
   }
 
   void _clear() {
     _events.clear();
     _ordered.clear();
-    sent = 0;
+    _confirmed.clear();
   }
 
   void _put(String json) {
     final event = EmergencyEvent(json);
     _remove(event.id);
     _events[event.id] = event;
-    if (event.counted) sent++;
+    if (event.counted) _confirmed.add(event.id);
     _ordered.add(event);
   }
 
+  void _apply(MethodCall call) {
+    switch (call.method) {
+      case 'changed':
+        _put(call.arguments);
+      case 'deleted':
+        if (call.arguments == null) {
+          _clear();
+        } else {
+          _remove(call.arguments);
+        }
+      case 'unavailable':
+        available = false;
+    }
+  }
 
-
+  int _generation = 0;
   Future<void> load() async {
+    final generation = ++_generation;
+    final queued = <MethodCall>[];
+    loading = true;
     channel.setMethodCallHandler((call) async {
-      switch (call.method) {
-        case 'changed':
-          _put(call.arguments);
-
-        case 'deleted':
-          if (call.arguments == null) {
-            _clear();
-          } else {
-            _remove(call.arguments);
-          }
-        case 'unavailable':
-          available = false;
-      }
+      // A native callback can arrive while the initial snapshot is in flight.
+      if (loading) queued.add(call);
+      _apply(call);
       notifyListeners();
     });
     try {
       final rows = await channel.invokeListMethod<String>('load');
+      if (generation != _generation) return;
       _clear();
       for (final json in rows!) {
         _put(json);
       }
-
       available = true;
+      for (final call in queued) {
+        _apply(call);
+      }
     } catch (_) {
+      if (generation != _generation) return;
       available = false;
     }
+    queued.clear();
     loading = false;
     notifyListeners();
   }

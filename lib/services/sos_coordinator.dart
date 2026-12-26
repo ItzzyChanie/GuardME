@@ -290,7 +290,14 @@ class SosCoordinator extends ChangeNotifier {
           return _set(SosState.singleRequired);
         }
         await sms.dispatch(alert);
-        if (!_disposed && state != SosState.cancelled) _set(sms.result);
+        if (!_disposed && state != SosState.cancelled) {
+          _set(sms.result);
+          if (!_disposed && sms.submitted && !isSosShortcut(trigger)) {
+            _history = History.instance;
+            _history!.addListener(_lateReport);
+            _lateReport();
+          }
+        }
         return;
       }
       final outcome = await dispatcher
@@ -305,6 +312,23 @@ class SosCoordinator extends ChangeNotifier {
       if (!_disposed && state != SosState.cancelled) {
         _set(sms.submitted ? SosState.unknown : SosState.failed);
       }
+    }
+  }
+
+  History? _history;
+
+  void _lateReport() {
+    final event = _history?.find(id);
+    if (_disposed || event == null || event.test) return;
+    var changed = false;
+    for (final (i, row) in sms.outcomes.indexed) {
+      final stored = event.recipients.elementAtOrNull(i);
+      if (stored != null && row.reconcile(stored)) changed = true;
+    }
+    if (changed) {
+      // Android already persisted this receipt. Don't re-dispatch or rewrite it.
+      _state = sms.result;
+      notifyListeners();
     }
   }
 
@@ -337,6 +361,7 @@ class SosCoordinator extends ChangeNotifier {
             _state == SosState.awaiting)) {
       _record(_state, interrupted: true);
     }
+    _history?.removeListener(_lateReport);
     sms.closed = true;
     sms.stopped = true;
     _disposed = true;

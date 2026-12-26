@@ -92,6 +92,12 @@ Future<List<String>> probeProfiles({String? preview}) async {
 }
 
 const smsChannel = MethodChannel('guardme/emergency_sms');
+
+const loadGuidance =
+    'SMS could not be confirmed by your carrier. Make sure your active SIM has at least ₱1.00 regular load or an active All-Net text promo.';
+const signalGuidance =
+    'No cellular signal detected. Move to an open area or turn off Airplane Mode.';
+
 const smsReasons = {
   'd3':
       'D3 requires the same eligible saved fix and recipient as the offline rehearsal. No SMS submitted.',
@@ -105,8 +111,8 @@ const smsReasons = {
   'subscription':
       'Set a default SMS SIM in Android settings and check for changes.',
   'sim': 'Default SMS SIM unavailable or locked.',
-  'radio': 'Radio off or airplane mode enabled.',
-  'service': 'No cellular service.',
+  'radio': signalGuidance,
+  'service': signalGuidance,
   'ready': 'Default SMS SIM ready. Coverage unconfirmed.',
   'blocked': 'Submission blocked.',
   'duplicate': 'This alert was already attempted. No repeat submission.',
@@ -201,6 +207,11 @@ class SmsOutcome {
       if (item is! Map) {
         return finished ? 'No callback observed' : 'Pending';
       }
+      if (item['history'] == true) {
+        return item['tpStatus'] == null
+            ? 'Late Android result ${item["code"]}'
+            : 'Late TP-Status ${item["tpStatus"]}';
+      }
       final utc = DateTime.fromMillisecondsSinceEpoch(
         item['timestamp'] as int,
         isUtc: true,
@@ -233,13 +244,66 @@ class SmsOutcome {
           deliveries.any(
             (s) => s == DeliveryState.pending || s == DeliveryState.temporary,
           ));
+  bool get modemError => callbacks.values.any(
+    (item) => item['sent'] is Map && item['sent']['code'] == 16,
+  );
+
+  // All live sends are restricted to one segment on Android. A saved
+  // callback may arrive after the initial wait, even if the panel stayed open.
+  bool reconcile(RecipientStatus stored) {
+    if (!finished || parts.length > 1 || (key == null && issue != 'unknown')) {
+      return false;
+    }
+    final code = stored.receipt['sent'];
+    if (code is! int) return false;
+    final delivery = stored.receipt['delivery'];
+    final current = callbacks[0] ?? const {};
+    if (current['sent']?['code'] != null && current['sent']['code'] != code) {
+      return false;
+    }
+    final oldReport = current['delivery']?['tpStatus'];
+    if (current['sent'] != null &&
+        (code != -1 ||
+            delivery == null ||
+            oldReport == delivery ||
+            (oldReport is int &&
+                (oldReport < 32 || oldReport >= 64 && oldReport < 128)))) {
+      return false;
+    }
+    issue = null;
+    parts = [
+      code == -1
+          ? (delivery == 0 ? 'delivered' : 'sent')
+          : code == 2
+          ? 'radio'
+          : code == 4
+          ? 'service'
+          : 'failed',
+    ];
+    callbacks[0] = {
+      'sent': current['sent'] ?? {'code': code, 'history': true},
+      if (delivery != null) 'delivery': {'tpStatus': delivery, 'history': true},
+    };
+    return true;
+  }
+
   String get detail {
+    if (modemError) {
+      return 'Modem error (Android 16). Check the SMS SIM and cellular service.';
+    }
+    if (unknown ||
+        callbacks.values.any((entry) => entry['sent']?['code'] == 1)) {
+      return loadGuidance;
+    }
+    if (parts.contains('radio') || parts.contains('service')) {
+      return signalGuidance;
+    }
     if (issue == 'cooldown') {
       return 'No SMS sent. At this attempt, $waitSeconds s remained in the 30-second gap. Start a new SOS after the gap.';
     }
     if (issue != null) return smsReasons[issue] ?? 'SMS unavailable.';
     if (parts.isEmpty) return 'Preparing';
-    if (delivered) return 'Delivery confirmed';
+    if (delivered) return 'Sent. Delivery confirmed';
     if (sent) {
       if (deliveries.contains(DeliveryState.permanent)) {
         return 'Sent. Permanent delivery failure. The carrier stopped trying.';
@@ -249,8 +313,8 @@ class SmsOutcome {
       }
       if (deliveries.contains(DeliveryState.temporary)) {
         return finished
-            ? 'Temporary delivery failure. Final delivery unconfirmed.'
-            : 'Temporary delivery failure. The carrier is still trying.';
+            ? 'Sent. Temporary delivery failure. Final delivery unconfirmed.'
+            : 'Sent. Temporary delivery failure. The carrier is still trying.';
       }
       return pending
           ? 'Sent. Delivery pending.'
@@ -259,6 +323,7 @@ class SmsOutcome {
     if (waiting && parts.every((p) => p == 'waiting')) {
       return 'Submitted. Waiting for transmission.';
     }
+    if (parts.length == 1) return smsReasons[parts.single] ?? 'SMS failed.';
     final count = parts.where((p) => p == 'sent' || p == 'delivered').length;
     final reason = parts.where((p) => smsReasons.containsKey(p)).firstOrNull;
     return '$count/${parts.length} parts sent. ${waiting ? "Waiting for transmission." : ""} ${smsReasons[reason] ?? ""}';
@@ -269,7 +334,8 @@ class AndroidSmsDispatcher implements SosDispatcher {
   AndroidSmsDispatcher(
     this.read,
     this.update, {
-    this.polls = 60,
+    // Eight 750 ms checks, then rely on the persistent Android receiver.
+    this.polls = 8,
     this.locationTest = false,
     this.refreshFix,
     this.authorizeFix,
@@ -449,6 +515,10 @@ class AndroidSmsDispatcher implements SosDispatcher {
             .timeout(const Duration(seconds: 5));
         if (result?['error'] != null) {
           row.issue = result!['error'] as String;
+          if (result['exception'] != null) {
+            row.reference =
+                'Subscription $subscription · ${result["exception"]}';
+          }
           if (row.issue == 'cooldown') {
             row.waitSeconds = cooldownSeconds =
                 ((result['waitMs'] as int) / 1000).ceil();

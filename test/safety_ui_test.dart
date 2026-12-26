@@ -7,9 +7,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:guardme/main.dart';
 import 'package:guardme/features/profile.dart';
 import 'package:guardme/features/guides.dart';
+import 'package:guardme/features/sos/sos_sheet.dart';
 import 'package:guardme/ui.dart';
 
 void main() {
+  void expectCenteredCountdown(WidgetTester t, String value) {
+    final sheet = t.getRect(find.byType(SosSheet));
+    final digit = t.getRect(find.text(value));
+    final button = t.getRect(find.widgetWithText(FilledButton, 'Cancel SOS'));
+    expect(digit.bottom, lessThan(button.top));
+    expect((digit.top + button.bottom) / 2, closeTo(sheet.center.dy, 2));
+    expect(digit.center.dx, closeTo(sheet.center.dx, 1));
+    expect(button.center.dx, closeTo(sheet.center.dx, 1));
+  }
+
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   Future<void> tap(WidgetTester t, Finder target) async {
     await t.ensureVisible(target.first);
@@ -93,6 +104,7 @@ void main() {
       await t.pumpAndSettle();
       await tap(t, find.text('SOS'));
       expect(find.text('Cancel SOS').hitTestable(), findsOneWidget);
+      expectCenteredCountdown(t, '3');
       await tap(t, find.text('Cancel SOS'));
       const motion = MethodChannel('guardme/motion');
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -174,6 +186,7 @@ void main() {
       expect((await storage.read()).countdownSeconds, 10);
       await shake();
       expect(find.text('10'), findsOneWidget);
+      expectCenteredCountdown(t, '10');
       await t.pump(const Duration(seconds: 9));
       expect(find.text('1'), findsOneWidget);
       await t.pump(const Duration(seconds: 1));

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -42,6 +43,57 @@ void main() {
     issues: ['submitted'],
     receipts: {
       '0': {'sent': -1, 'delivery': 0},
+    },
+  );
+  test(
+    'late updates during load survive an older snapshot and failures',
+    () async {
+      final history = History();
+      final snapshot = Completer<List<String>>();
+      messenger.setMockMethodCallHandler(
+        History.channel,
+        (_) => snapshot.future,
+      );
+      final ready = history.load();
+      await push('changed', delivered);
+      snapshot.complete([
+        event('1', issues: ['submitted']),
+      ]);
+      await ready;
+      expect(history.sent, 1);
+      final failed = event(
+        '2',
+        issues: ['submitted'],
+        receipts: {
+          '0': {'sent': 16},
+        },
+      );
+      await push('changed', failed);
+      expect(
+        history.find('2')!.recipients.single.describe(false),
+        contains('modem error'),
+      );
+      expect(history.sent, 1);
+      await push(
+        'changed',
+        event(
+          '3',
+          issues: ['submitted', 'submitted'],
+          receipts: {
+            '0': {'sent': -1},
+            '1': {'sent': -1},
+          },
+        ),
+      );
+      expect(history.sent, 2);
+      await push('deleted', '2');
+      expect(history.sent, 2);
+      messenger.setMockMethodCallHandler(
+        History.channel,
+        (_) async => [delivered, failed],
+      );
+      await history.load();
+      expect(history.sent, 1);
     },
   );
   test(

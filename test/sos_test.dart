@@ -131,6 +131,10 @@ void main() {
           await tester.pump();
           expect(find.text('3'), findsOneWidget);
           expect(find.text('Cancel SOS'), findsOneWidget);
+          expect(
+            tester.getBottomLeft(find.text('3')).dy,
+            lessThan(tester.getTopLeft(find.text('Cancel SOS')).dy),
+          );
           expect(find.textContaining(first.phone), findsNothing);
           expect(find.text(first.name), findsNothing);
           expect(find.textContaining('Settings'), findsNothing);
