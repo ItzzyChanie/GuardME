@@ -1,6 +1,6 @@
-# GuardME 6A and 6B recovery review · 26 December 2026
+# GuardME 6A and 6B finalization · 26 December 2026
 
-Local review branch `recovery/part-6ab-2026-12-26` in the sibling GuardME_6AB_recovery worktree. Base `e0ba608d4da5d806a85be38d1c2b7d6c653b8fea` (part-5g-accepted). Original main started with 27 tracked changes, 22 untracked files, nothing staged. No installation, device interaction for SOS, live messages, remote writes, official tags or integration.
+The owner accepted both milestones on the Vivo V2061. Recovery started from `e0ba608` (part-5g-accepted) on a separate branch. The original development checkout and its unverified work remain separate.
 
 ## Environment
 
@@ -35,15 +35,17 @@ Each state used flutter analyze, flutter test --no-pub --concurrency=1 -r expand
 
 The baseline secure-storage path for contacts and saved location was unchanged. Android emergency history still uses Android Keystore and AES-GCM. The retained production count uses a set keyed by event ID, requires an Android sent success (-1) for at least one recipient and excludes test events. Delivery alone does not count. Deletion changes the total. Callbacks received during the initial snapshot are replayed. The first eight 750 ms checks poll results only. There is no automatic retransmission. Delayed results depend on Android reporting them and on the retained record.
 
-## Before official acceptance
+## Physical acceptance completed on 26 December 2026
 
-Run a focused Vivo comparison on the proposed internal 6B build if approved. Check Home card navigation, load text and layout with enlarged text. Verify manual and foreground shake countdown, Cancel and Test Mode. Verify the widget and Quick Settings restricted countdown, cancellation and cooldown. Review the message preview for the 5G wording, location fallback and segment length, and the configured default SIM. Background shake retains 5G notification behavior. Locked and unplugged Vivo monitoring can miss events. No voice, fall or unattended dispatch acceptance is implied. A true production callback and recipient receipt on this exact binary require separate authorization if needed. Existing owner evidence stands for the earlier build.
+The verified 6B APK with 6A included was installed in place. The signer matched, the original application UID and first installation time were retained, and the installed SHA-256 matched the 6B artifact below. Test Mode was enabled and the simulation banner confirmed before regression testing.
+
+The owner reports all focused checks passed, including retained data, Home and Safe Arrivals, the load reminder, dark mode and enlarged text, countdown visibility, cancellation, duplicate prevention, simulation history and unchanged Alerts Sent for simulations and cancellations. Manual SOS, foreground shake, Home widget and Quick Settings passed in Test Mode. Live delivery evidence above belongs to the earlier build. Locked, unplugged Vivo monitoring may still miss events. Public distribution remains on hold.
 
 ## Reconciliation plan
 
 After review, preserve a fresh local snapshot of the original including all untracked sources and assets. Keep private configuration out of Git. Base a separate integration branch and worktree on the reviewed 6B commit. Compare the original with the common 5G base and the two commits. Port only remaining deltas, reviewing mixed dashboard, coordinator, SMS, history, native guards and manifest hunks individually. Compare assets and licenses by hash. Run the full suite, all ten native checks and a private build there before changing the original checkout. Do not merge directly into dirty main. Keep 6C and 6D experimental, 6E background reliability and 6F integration pending.
 
-## Local results and proposed tags
+## Verification results and recovery tags
 
 | Check | 6A | 6B |
 | --- | --- | --- |
@@ -53,12 +55,12 @@ After review, preserve a fresh local snapshot of the original including all untr
 | Release Gradle task | Success, 607.9 s | Success, 312.1 s |
 | Internal package checks | 13 passed, 0 failed | 13 passed, 0 failed |
 | APK bytes | 56,036,505 | 56,052,889 |
-| Proposed tag only | part-6a-accepted | part-6b-accepted |
+| Recovery tag | part-6a-accepted | part-6b-accepted |
 
 - `911743456d7c59e1f6c07b8b01e2ec5e30b205af` — Part 6A: Add encrypted manual Safe Arrivals and Home check-in history
 - `8f815dbca5c9ba1244562a74a8109e029df5c996` — Part 6B: Reconcile late SMS callbacks, count confirmed alerts and keep countdown visible
 
-The 5G shake heading was restored as the 6B suite started. A separate final run of sos_test, safety_ui_test and emergency_sms_test passed 83/83 in 28 seconds. This overlaps the suite. The 6B APK includes the restored heading. Simulation covers one handoff per manual, shake, widget and Quick Settings activation. Five arrivals tests cover secure persistence, concurrent writes, storage errors, Home and accessible deletion. Git diff checks passed with line-ending warnings only. No new live detector triggers. No official tags created. All ten original tags remain local.
+The 5G shake heading was restored as the 6B suite started. A separate final run of sos_test, safety_ui_test and emergency_sms_test passed 83/83 in 28 seconds. This overlaps the suite. The 6B APK includes the restored heading. Simulation covers one handoff per manual, shake, widget and Quick Settings activation. Five arrivals tests cover secure persistence, concurrent writes, storage errors, Home and accessible deletion. Git diff checks passed with line-ending warnings only. No new live detector triggers. The two annotated recovery tags identify the tested code commits. Later documentation changes do not change the APKs.
 
 Local APKs and SHA-256 digests, excluded from Git and subject to build cleanup
 

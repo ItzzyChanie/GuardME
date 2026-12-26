@@ -1,5 +1,11 @@
 # GuardME changelog
 
+## Parts 6A and 6B — Accepted 26 December 2026
+
+- `part-6a-accepted` adds manual Safe Arrivals, encrypted timestamp history, individual deletion and confirmed clearing. Analysis, 242 Flutter tests and seven Kotlin checks passed.
+- `part-6b-accepted` improves late SMS reporting, duplicate-safe history counts, modem and unknown-result labels, countdown visibility and the Home load reminder. Analysis, 251 Flutter tests and seven Kotlin checks passed.
+- Both internal APKs passed package checks. The owner passed the focused Vivo V2061 checklist on the combined build in Test Mode. Earlier live receipt through all four paths is recorded separately in the [report](GuardME_Part6A_6B_Finalization_Report.md).
+
 ## Part 5G — Accepted 24 December 2026
 
 - Part 5 is closed. Recovery tag `part-5g-accepted` includes the final UI and device-tested functionality. Public distribution remains on hold.

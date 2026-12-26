@@ -2,6 +2,10 @@
 
 ## Current release status
 
+The owner accepted [Part 6A](https://github.com/ItzzyChanie/GuardME/tree/part-6a-accepted) and [Part 6B](https://github.com/ItzzyChanie/GuardME/tree/part-6b-accepted) on the Vivo V2061 on 26 December 2026. See the [finalization report](GuardME_Part6A_6B_Finalization_Report.md).
+
+Use **Check in** or **Safe Arrivals** on Home to record an encrypted local timestamp without GPS, contact notifications or SMS. Emergency SMS requires cellular service and sufficient credit or active SMS benefits. Alerts Sent counts each retained production event once after a successful Android send callback. Delivery is separate. Check Recent Alerts for late results. GuardME does not automatically resend.
+
 Part 5 is closed. Its recovery point is [part-5g-accepted](https://github.com/ItzzyChanie/GuardME/tree/part-5g-accepted).
 
 The owner accepted [Part 5G](GuardME_Part5G_Report.md) on the Vivo V2061 on 24 December 2026, including the updated UI. Public distribution remains on hold. See the [engineering handoff](GuardME_Part5C_Handoff.md) for local map configuration.
