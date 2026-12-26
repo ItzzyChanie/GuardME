@@ -129,7 +129,7 @@ internal fun splitSms(manager: SmsManager, body: String): ArrayList<String> {
 }
 
 internal fun validProductionSms(body: String): Boolean {
-    val opening = "GUARDME SOS! I might in danger right now. Need help. Contact me now."
+    val opening = "GUARDME SOS! I need help. Call me now."
     if (!body.startsWith("$opening\nGPS: ")) return false
     // Restrict the wire format to the formatter's plain text alphabet.
     if (!Regex("""[A-Za-z0-9 !.,:+\n-]+""").matches(body) ||

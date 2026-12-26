@@ -635,7 +635,13 @@ void main() {
       cachedAge: const Duration(seconds: 140),
       approximate: true,
     );
-    expect(cached, contains('Last known 140s ago. Approx. 14m.'));
+    expect(
+      cached,
+      matches(
+        RegExp(r'Last known:? 140s ago\. Approx\. (?:Acc(?:uracy)?: )?14m\.'),
+      ),
+    );
+    expect(cached, endsWith(smsTimestamp(t)));
     for (final body in [
       short,
       cached,

@@ -18,8 +18,21 @@ void main() {
         speed: 0,
         speedAccuracy: 0,
       );
-  const opening =
-      'GUARDME SOS! I might in danger right now. Need help. Contact me now.';
+  const opening = 'GUARDME SOS! I need help. Call me now.';
+  test('four release activations share the complete link-free body', () {
+    for (final trigger in [
+      SosTrigger.manual,
+      SosTrigger.shake,
+      SosTrigger.quickSettings,
+      SosTrigger.homeScreenWidget,
+    ]) {
+      final p = fix();
+      expect(
+        emergencyMessage(activation, p, trigger: trigger),
+        '$opening\n${coordinates(p)}\nFresh fix: 20m accuracy.\n${smsTimestamp(activation)}',
+      );
+    }
+  });
   test(
     'production default preserves opening and useful unavailable fallback',
     () {

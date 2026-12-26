@@ -1,7 +1,6 @@
 import 'package:geolocator/geolocator.dart';
 
-const emergencyOpening =
-    'GUARDME SOS! I might in danger right now. Need help. Contact me now.';
+const emergencyOpening = 'GUARDME SOS! I need help. Call me now.';
 const testHeader = 'GUARDME TEST - NO EMERGENCY.';
 
 String smsTimestamp(DateTime activation, {bool compact = false}) {
