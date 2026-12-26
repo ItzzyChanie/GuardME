@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,104 @@ import 'package:guardme/features/dashboard.dart';
 import 'package:guardme/features/guardian.dart';
 
 void main() {
+  testWidgets(
+    'SMS check coalesces resume, ignores stale and reports unavailable',
+    (t) async {
+      const sms = MethodChannel('guardme/emergency_sms');
+      final messenger = t.binding.defaultBinaryMessenger;
+      final pending = Completer<Map<String, dynamic>>();
+      var calls = 0;
+      messenger.setMockMethodCallHandler(sms, (call) async {
+        expect(call.method, 'check');
+        calls++;
+        if (calls == 1) return pending.future;
+        if (calls == 2) return {'permission': 'denied', 'service': 'sim'};
+        return {};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(sms, null));
+      await t.pumpWidget(
+        const MaterialApp(home: Scaffold(body: SmsReadiness())),
+      );
+      await t.pump();
+      expect(find.textContaining('Checking SMS'), findsOneWidget);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(calls, 1);
+      pending.complete({'permission': 'granted', 'service': 'ready'});
+      await t.pumpAndSettle();
+      expect(find.textContaining('SMS permission unavailable'), findsOneWidget);
+      await t.tap(find.byIcon(Icons.refresh));
+      await t.pumpAndSettle();
+      expect(calls, 3);
+      expect(find.textContaining('status unavailable'), findsOneWidget);
+      expect(
+        smsReadiness({'permission': 'granted', 'service': 'ready'}),
+        contains('Coverage unknown'),
+      );
+      expect(smsReadiness({}), contains('unknown'));
+    },
+  );
+  testWidgets(
+    'Blocked notifications and settings navigation do not claim protection',
+    (t) async {
+      const motion = MethodChannel('guardme/motion');
+      final messenger = t.binding.defaultBinaryMessenger;
+      bool allowed = false;
+      int enables = 0;
+      messenger.setMockMethodCallHandler(motion, (call) async {
+        if (call.method == 'batterySettings') return false;
+        if (call.method == 'notificationPermission') return allowed;
+        if (call.method == 'background') enables++;
+        return {
+          'available': true,
+          'motion': true,
+          'background': enables > 0,
+          'service': true,
+          'active': true,
+          'notifications': allowed,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(motion, null));
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: GuardianPanel(settings: true)),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Background Protection'));
+      await t.pumpAndSettle();
+      expect(enables, 0);
+      expect(find.text('Monitoring in background'), findsNothing);
+      expect(
+        find.textContaining('Allow notifications for Motion'),
+        findsOneWidget,
+      );
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      allowed = true;
+      await t.tap(find.text('Background Protection'));
+      await t.pumpAndSettle();
+      expect(enables, 1);
+      expect(find.text('Monitoring in background'), findsOneWidget);
+      allowed = false;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('Monitoring in background'), findsNothing);
+      await t.tap(find.text('Background monitoring and privacy'));
+      await t.pumpAndSettle();
+      final button = find.text('Open Android app settings');
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Open Settings →'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('Inactive badge aligns to the rightmost Guardian tile', (
     t,
   ) async {

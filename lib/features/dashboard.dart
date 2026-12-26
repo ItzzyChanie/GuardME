@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'guardian.dart';
+import '../services/sos_coordinator.dart' show smsChannel;
 import 'arrivals_page.dart';
 import '../services/arrivals.dart';
 import '../services/history.dart';
@@ -30,6 +31,109 @@ Widget _metric(
     style: TextStyle(fontSize: 13, height: 1.5, color: accent(context, muted)),
   ),
 ], padding: 12);
+
+String smsReadiness(Map<String, dynamic> status) {
+  final permission = switch (status['permission']) {
+    'granted' => 'SMS permission granted',
+    'denied' || 'restricted' || 'unrequested' => 'SMS permission unavailable',
+    _ => 'SMS permission unknown',
+  };
+  final service = switch (status['service']) {
+    'ready' => 'Default SMS SIM ready · Coverage unknown',
+    'radio' => 'Airplane mode or radio off',
+    'service' => 'No cellular service',
+    'subscription' || 'sim' => 'Default SMS SIM unavailable',
+    'unsupported' => 'SMS unsupported',
+    _ => 'Service unknown',
+  };
+  return '$permission · $service';
+}
+
+class SmsReadiness extends StatefulWidget {
+  const SmsReadiness({super.key});
+  @override
+  State<SmsReadiness> createState() => _SmsReadinessState();
+}
+
+class _SmsReadinessState extends State<SmsReadiness>
+    with WidgetsBindingObserver {
+  bool busy = false, refreshOnReturn = false;
+  Map<String, dynamic>? status;
+  Timer? deadline;
+  int generation = 0;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    refresh();
+  }
+
+  @override
+  void dispose() {
+    deadline?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      refreshOnReturn = true;
+      return;
+    }
+    if (!busy) refresh();
+  }
+
+  Future<void> refresh() async {
+    if (busy) return;
+    refreshOnReturn = false;
+    setState(() => busy = true);
+    final token = ++generation;
+    deadline = Timer(const Duration(seconds: 3), () => complete(token, {}));
+    try {
+      final result = await smsChannel.invokeMapMethod<String, dynamic>('check');
+      complete(token, result ?? {});
+    } catch (_) {
+      complete(token, {});
+    }
+  }
+
+  void complete(int token, Map<String, dynamic> result) {
+    if (!mounted || token != generation) return;
+    generation++;
+    deadline?.cancel();
+    if (refreshOnReturn) {
+      busy = false;
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(refresh());
+      }
+      return;
+    }
+    setState(() {
+      status = result;
+      busy = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    onPressed: busy ? null : refresh,
+    icon: const Icon(
+      Icons.refresh,
+      size: 16,
+      semanticLabel: 'Refresh SMS status',
+    ),
+    label: Text(
+      busy
+          ? 'Checking SMS service…'
+          : status?.isNotEmpty == true
+          ? smsReadiness(status!)
+          : 'SMS status unavailable. Tap to refresh.',
+      style: Theme.of(context).textTheme.bodySmall,
+      textAlign: TextAlign.center,
+    ),
+  );
+}
 
 class _AnalyticsArrow extends StatefulWidget {
   const _AnalyticsArrow({required this.onPressed});
@@ -182,6 +286,7 @@ class _DashboardState extends State<Dashboard> {
             textAlign: TextAlign.center,
           ),
         ),
+        const SmsReadiness(),
         Text(
           'Offline SOS uses standard SMS (requires ≥ ₱1.00 load or text promo).',
           style: Theme.of(context).textTheme.bodySmall,

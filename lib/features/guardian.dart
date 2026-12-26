@@ -89,10 +89,20 @@ class _GuardianPanelState extends State<GuardianPanel>
     timer?.cancel();
     try {
       if (method == 'background' && enabled == true) {
-        await const MethodChannel(
-          'guardme/refresh',
-        ).invokeMethod<bool>('permission');
+        final allowed = await channel.invokeMethod<bool>(
+          'notificationPermission',
+        );
         if (!mounted) return;
+        if (allowed != true) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Allow notifications for Motion monitoring and Shake SOS alerts in Android settings.',
+              ),
+            ),
+          );
+          return update();
+        }
       }
       final result = await channel.invokeMapMethod<String, dynamic>(
         method,
@@ -124,7 +134,8 @@ class _GuardianPanelState extends State<GuardianPanel>
   @override
   Widget build(BuildContext context) {
     final active = data['active'] == true;
-    final running = data['service'] == true;
+    final running =
+        data['service'] == true && active && data['notifications'] != false;
     final motion = data['motion'] == true;
     final background = data['background'] == true;
 
@@ -155,7 +166,9 @@ class _GuardianPanelState extends State<GuardianPanel>
           settingSwitch(
             Icons.verified_user,
             'Background Protection',
-            running
+            data['notifications'] == false
+                ? 'Allow notifications in Settings'
+                : running
                 ? 'Monitoring in background'
                 : background && motion
                 ? (data['reason'] ==
@@ -168,6 +181,39 @@ class _GuardianPanelState extends State<GuardianPanel>
             green,
             background,
             data.isEmpty ? null : (v) => update('background', v),
+          ),
+          ExpansionTile(
+            title: const Text('Background monitoring and privacy'),
+            children: [
+              const Text(
+                'Motion monitoring needs notifications for Motion monitoring and Shake SOS alerts. Open the shake notification to start the countdown. Android may stop background services. On Vivo, locked and unplugged standby may interrupt detection. Check auto-start and battery restrictions and allow background activity if appropriate. Reopen after reboot or force-stop. Continuous protection cannot be guaranteed. Authorized SOS may share location with selected contacts by SMS.',
+                style: bodyStyle,
+              ),
+              TextButton(
+                onPressed: () async {
+                  var opened = false;
+                  try {
+                    opened =
+                        await channel.invokeMethod<bool>('batterySettings') ==
+                        true;
+                  } on PlatformException {
+                    opened = false;
+                  } on MissingPluginException {
+                    opened = false;
+                  }
+                  if (mounted && !opened) {
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Open Settings → Apps → GuardME on Android.',
+                        ),
+                      ),
+                    );
+                  }
+                },
+                child: const Text('Open Android app settings'),
+              ),
+            ],
           ),
         ],
       );

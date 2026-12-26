@@ -108,8 +108,8 @@ class MainActivity : SosHost() {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
-        if (code == 7214) {
-            notificationResult?.success(LocationRefreshService.allowed(this))
+        if (code == 7214 || code == 7215) {
+            notificationResult?.success(if (code == 7215) GuardianService.allowed(this) else LocationRefreshService.allowed(this))
             notificationResult = null
             return
         }
@@ -194,6 +194,20 @@ class MainActivity : SosHost() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/motion")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "batterySettings" -> return@setMethodCallHandler result.success(runCatching {
+                        startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", packageName, null)))
+                        true
+                    }.getOrDefault(false))
+                    "notificationPermission" -> {
+                        if (foreground && android.os.Build.VERSION.SDK_INT >= 33 && notificationResult == null &&
+                            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            notificationResult = result
+                            runCatching { requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7215) }
+                                .onFailure { notificationResult = null; result.success(false) }
+                        } else result.success(GuardianService.allowed(this))
+                        return@setMethodCallHandler
+                    }
                     "motion", "background" -> Guardian.configure(call.method, call.arguments == true)
                     "sensitivity" -> Guardian.sensitivity(call.arguments as? String ?: "")
                     "state" -> Unit

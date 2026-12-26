@@ -183,7 +183,7 @@ object Guardian : SensorEventListener {
 
     fun state() = mapOf(
         "sensitivity" to sensitivity, "awake" to (lease?.isHeld == true),
-        "motion" to motion, "background" to background, "service" to service,
+        "notifications" to GuardianService.allowed(app), "motion" to motion, "background" to background, "service" to service,
         "available" to (sensor != null), "registered" to registered,
         "active" to (registered && stats.total > 0 && elapsedRealtimeNanos()-stats.callback < 1_000_000_000L),
         "count" to stats.total, "hz" to stats.hz, "magnitude" to stats.magnitude,
@@ -209,8 +209,13 @@ class GuardianService : Service() {
         private const val CHANNEL = "guardian_motion"
         fun allowed(context: Context): Boolean {
             val nm = context.getSystemService(NotificationManager::class.java)
-            return (Build.VERSION.SDK_INT < 24 || nm.areNotificationsEnabled()) &&
-                (Build.VERSION.SDK_INT < 26 || nm.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
+            if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) return false
+            if (!nm.areNotificationsEnabled()) return false
+            // Missing channels can be created on first use. A disabled one cannot.
+            return Build.VERSION.SDK_INT < 26 || listOf(CHANNEL, "shake_review").none {
+                nm.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE
+            }
         }
     }
 
