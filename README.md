@@ -2,6 +2,16 @@
 
 ## Current release status
 
+The owner accepted **Part 6B.1** on 26 December 2026 after all applicable physical checks and controlled live SMS tests passed on a Vivo V2061 running Android 12. See the [acceptance report](GuardME_Part6B_1_Restoration_Report.md) and [recovery tag](https://github.com/ItzzyChanie/GuardME/tree/part-6b1-accepted).
+
+- **Home** uses compact cards and SOS spacing, a bouncing arrow to Safety Analytics, a right-aligned Guardian badge and responsive tiles for narrow screens, dark mode and enlarged text.
+- **Settings** explains Android and Vivo standby limitations, opens app settings and reports notification restrictions. Home refreshes SMS readiness manually and on resume. Permission, default SIM, carrier and service details may be unavailable. The load reminder cannot verify balance, promos or delivery.
+- **Emergency controls** retain manual, shake, widget and Quick Settings activation. The guarded shake countdown respects sound settings. A bounded pre-submission service check never retries a message. Per-recipient results distinguish submission from delivery and reconcile late receipts.
+- **Emergency text** begins `GUARDME SOS! I need help. Call me now.` and includes a timestamp and available location details or an unavailable notice. Android checks one segment and at most 155 GSM units. No links are included.
+- **Send Test SMS** requires Test Mode off, an eligible contact and confirmation of possible charges. It opens a location-free Android Messages draft for manual sending. It bypasses no consent checks and never increments Alerts Sent.
+
+Continuous background monitoring is not guaranteed. Android 13+ notification prompts remain unverified on this Android 12 device. No phone-state permission was added. Voice detection, hard-fall detection and automatic background dispatch remain experimental and excluded. Public distribution remains deferred pending signing, package identity, SMS policy, privacy, provider configuration and wider device testing.
+
 The owner accepted [Part 6A](https://github.com/ItzzyChanie/GuardME/tree/part-6a-accepted) and [Part 6B](https://github.com/ItzzyChanie/GuardME/tree/part-6b-accepted) on the Vivo V2061 on 26 December 2026. See the [finalization report](GuardME_Part6A_6B_Finalization_Report.md).
 
 Use **Check in** or **Safe Arrivals** on Home to record an encrypted local timestamp without GPS, contact notifications or SMS. Emergency SMS requires cellular service and sufficient credit or active SMS benefits. Alerts Sent counts each retained production event once after a successful Android send callback. Delivery is separate. Check Recent Alerts for late results. GuardME does not automatically resend.

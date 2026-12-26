@@ -1,5 +1,13 @@
 # GuardME changelog
 
+## Part 6B.1 — Accepted 26 December 2026
+
+- **A** restored compact Home and SOS spacing, animated navigation to Safety Analytics, right-aligned Guardian status, responsive tiles and accessibility refinements.
+- **B** restored expandable monitoring guidance, Android app settings navigation, notification feedback and refreshable SMS readiness with unknown states and the load reminder.
+- **C** restored channel-aware shake countdown audio, default SIM slot and carrier hints, an explicitly confirmed external Messages draft, the shorter link-free SOS template, 155 GSM-unit and single-segment checks, a bounded shake service recheck and per-recipient results with late callback reconciliation.
+- The owner confirmed the four activation methods and all applicable physical checks, including controlled live SMS, on Vivo V2061 (Android 12). Clean analysis, 269 Flutter tests, eight Kotlin checks and 13 internal package checks passed. No new permission was added.
+- [part-6b1-accepted](GuardME_Part6B_1_Restoration_Report.md) includes tested source `9df1a4d` and acceptance documentation. Public release is deferred. Voice, impact and automatic background dispatch remain outside this build.
+
 ## Parts 6A and 6B — Accepted 26 December 2026
 
 - `part-6a-accepted` adds manual Safe Arrivals, encrypted timestamp history, individual deletion and confirmed clearing. Analysis, 242 Flutter tests and seven Kotlin checks passed.
