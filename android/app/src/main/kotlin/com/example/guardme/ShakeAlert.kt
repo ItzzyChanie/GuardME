@@ -66,7 +66,40 @@ internal object ShakeAlert {
             !app.getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked
     }
 
+    private var tone: android.media.Ringtone? = null
+    private fun stopCue() {
+        runCatching { tone?.stop() }
+        tone = null
+    }
+
+    private fun cue() {
+        val current = ticket ?: return
+        runCatching {
+            val audio = app.getSystemService(android.media.AudioManager::class.java) ?: return
+            val channel = if (Build.VERSION.SDK_INT >= 26) {
+                notifications.createNotificationChannel(NotificationChannel(
+                    CHANNEL, "Shake SOS alerts", NotificationManager.IMPORTANCE_HIGH))
+                notifications.getNotificationChannel(CHANNEL) ?: return
+            } else null
+            if (!allowCue(GuardianService.allowed(app),
+                    audio.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL,
+                    audio.getStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION),
+                    notifications.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL,
+                    channel == null || (channel.importance >= NotificationManager.IMPORTANCE_DEFAULT &&
+                        channel.sound != null))) return
+            val uri = channel?.sound ?: android.media.RingtoneManager.getDefaultUri(
+                android.media.RingtoneManager.TYPE_NOTIFICATION)
+            tone = android.media.RingtoneManager.getRingtone(app, uri) ?: return
+            tone?.audioAttributes = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build()
+            handler.postDelayed({ if (ticket == current) stopCue() },
+                (minimum - (SystemClock.elapsedRealtime() - countdown)).coerceAtLeast(0L))
+            tone?.play()
+        }.onFailure { stopCue() }
+    }
+
     private fun clear(reason: String) {
+        stopCue()
         if (ticket != null) {
             record(reason)
             notifications.cancel(ID)
@@ -82,7 +115,7 @@ internal object ShakeAlert {
 
     fun detect(duration: Long, latency: Long, background: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (!::app.isInitialized || !configured || app.sosBlocked()) return
+        if (pending || !::app.isInitialized || !configured || app.sosBlocked()) return
         val foreground = focused()
         if (!foreground && !background) return
         val id = UUID.randomUUID().toString()
@@ -156,6 +189,7 @@ internal object ShakeAlert {
             SystemClock.elapsedRealtime()-detected >= TTL) return false
         minimum = countdownMs(seconds)
         countdown = SystemClock.elapsedRealtime()
+        cue()
         record("countdown presentationMs=${countdown-detected}")
         return true
     }
