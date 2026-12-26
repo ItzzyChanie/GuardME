@@ -86,6 +86,44 @@ void main() {
     },
   );
 
+  test('recipient snapshots isolate partial, late and duplicate reports', () {
+    final first = SmsOutcome(a)
+      ..parts = ['sent']
+      ..finished = true;
+    final other = SmsOutcome(b)
+      ..issue = 'unknown'
+      ..finished = true;
+    final payload = alert([a, b]);
+    final result = SosDispatchResult(payload, [first, other]);
+    expect(result.confirmedCount, 1);
+    expect(result.unconfirmedCount, 1);
+    expect(result.perRecipientResults.last.unknown, isTrue);
+    expect(result.perRecipientResults.clear, throwsUnsupportedError);
+    expect(result.failureReasons.clear, throwsUnsupportedError);
+    final late = RecipientStatus('submitted', {'sent': -1, 'delivery': 0});
+    expect(other.reconcile(late), isTrue);
+    expect(other.reconcile(late), isFalse);
+    final updated = SosDispatchResult(payload, [first, other]);
+    expect(updated.confirmedCount, 2);
+    expect(updated.perRecipientResults.last.delivered, isTrue);
+    expect(result.confirmedCount, 1);
+    expect(result.failureReasons.containsKey(b.id), isTrue);
+  });
+  test('pending and modem failure stay distinct', () {
+    final pending = SmsOutcome(a)
+      ..key = 'key'
+      ..parts = ['waiting'];
+    final failed = SmsOutcome(b)
+      ..parts = ['failed']
+      ..callbacks[0] = {
+        'sent': {'code': 16},
+      };
+    final result = SosDispatchResult(alert([a, b]), [pending, failed]);
+    expect(result.confirmedCount, 0);
+    expect(result.perRecipientResults.first.pending, isTrue);
+    expect(result.perRecipientResults.last.modemError, isTrue);
+  });
+
   setUp(() {
     settings = live;
     calls.clear();

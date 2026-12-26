@@ -69,6 +69,49 @@ class SosPayload {
   final LocationResult location;
 }
 
+class SosDispatchResult {
+  SosDispatchResult(this.sosPayload, List<SmsOutcome> rows)
+    : perRecipientResults = List.unmodifiable(
+        rows.map(
+          (r) => (
+            contact: r.contact,
+            confirmed: r.sent,
+            delivered: r.delivered,
+            pending: r.pending,
+            unknown: r.unknown,
+            modemError: r.modemError,
+            deliveryFailed: r.deliveryFailed,
+            issue: r.issue,
+            detail: r.detail,
+          ),
+        ),
+      ),
+      failureReasons = Map.unmodifiable({
+        for (final row in rows)
+          if (!row.sent || row.deliveryFailed) row.contact.id: row.detail,
+      });
+
+  final SosPayload sosPayload;
+  final List<
+    ({
+      TrustedContact contact,
+      bool confirmed,
+      bool delivered,
+      bool pending,
+      bool unknown,
+      bool modemError,
+      bool deliveryFailed,
+      String? issue,
+      String detail,
+    })
+  >
+  perRecipientResults;
+  final Map<String, String> failureReasons;
+  int get confirmedCount =>
+      perRecipientResults.where((row) => row.confirmed).length;
+  int get unconfirmedCount => perRecipientResults.length - confirmedCount;
+}
+
 abstract interface class SosDispatcher {
   Future<Handoff> dispatch(SosPayload payload);
 }
@@ -106,6 +149,7 @@ class SosCoordinator extends ChangeNotifier {
       'GUARDME_TEST_SUB',
       defaultValue: -1,
     ),
+    this.onOfflineSmsCompleted,
     this.restoreMode,
     this.testMode = true,
     this.authorized = false,
@@ -122,6 +166,8 @@ class SosCoordinator extends ChangeNotifier {
   final Future<SafetySettings> Function() readSettings;
   final SafetyLocation _location;
   final SosDispatcher dispatcher;
+  final ValueChanged<SosDispatchResult>? onOfflineSmsCompleted;
+  SosDispatchResult? offlineResult;
   final int expectedSub;
   final Future<void> Function()? restoreMode;
   final bool testMode, authorized;
@@ -291,8 +337,27 @@ class SosCoordinator extends ChangeNotifier {
         }
         await sms.dispatch(alert);
         if (!_disposed && state != SosState.cancelled) {
+          offlineResult = SosDispatchResult(
+            SosPayload(
+              id: alert.id,
+              trigger: alert.trigger,
+              created: alert.created,
+              recipients: List.unmodifiable(alert.recipients),
+              location:
+                  sms.preparedFix ??
+                  const LocationResult.missing(LocationIssue.unavailable),
+            ),
+            sms.outcomes,
+          );
           _set(sms.result);
-          if (!_disposed && sms.submitted && !isSosShortcut(trigger)) {
+          if (!_disposed) {
+            try {
+              onOfflineSmsCompleted?.call(offlineResult!);
+            } catch (_) {
+              // Observers cannot change submission state or expose payloads.
+            }
+          }
+          if (!_disposed && sms.submitted) {
             _history = History.instance;
             _history!.addListener(_lateReport);
             _lateReport();
@@ -327,6 +392,10 @@ class SosCoordinator extends ChangeNotifier {
     }
     if (changed) {
       // Android already persisted this receipt. Don't re-dispatch or rewrite it.
+      final previous = offlineResult;
+      if (previous != null) {
+        offlineResult = SosDispatchResult(previous.sosPayload, sms.outcomes);
+      }
       _state = sms.result;
       notifyListeners();
     }
@@ -348,6 +417,7 @@ class SosCoordinator extends ChangeNotifier {
     sms.testBody = null;
     sms.preparedBody = null;
     sms.preparedFix = null;
+    offlineResult = null;
     payload = null;
     fix = null;
   }
