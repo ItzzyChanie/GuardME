@@ -1,5 +1,12 @@
 # GuardME changelog
 
+## Part 6C accepted on 30 December 2026
+
+- Added opt-in personalized foreground recognition using MFCC and DTW, encrypted enrollment, adaptive segmentation and negative reference matching.
+- Connected recognized events to the existing visible SOS sheet, audible countdown, cancellation, SIM and SMS checks, history and analytics. Test Mode cannot turn a running simulation into a live send.
+- Verified one cancellation and one live send on Vivo V2061. Three spoken attempts produced one live event. The intended recipient confirmed one SMS via the owner. Android delivery was unconfirmed.
+- Scope and verification details are in the [Part 6C report](GuardME_Part6C_8_Live_Voice_SMS_and_Finalization_Report.md). Hard-fall and background voice activation remain outside this release.
+
 ## Part 6B.1 — Accepted 26 December 2026
 
 - **A** restored compact Home and SOS spacing, animated navigation to Safety Analytics, right-aligned Guardian status, responsive tiles and accessibility refinements.

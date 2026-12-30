@@ -177,6 +177,51 @@ void main() {
       return {'key': key, 'parts': results[key]!.length};
     });
   });
+  for (final scenario in [
+    'allowed',
+    'missing session',
+    'revoked',
+    'permission',
+    'recipient',
+    'test',
+    'cooldown',
+  ]) {
+    test('voice SMS boundary $scenario', () async {
+      final payload = SosPayload(
+        id: alert().id,
+        trigger: SosTrigger.voice,
+        voiceId: scenario == 'missing session' ? null : 7,
+        created: alert().created,
+        recipients: [a, b],
+        location: alert().location,
+      );
+      if (scenario == 'revoked') {
+        after = () => settings = live.configure(smsAuthorized: false);
+      }
+      if (scenario == 'permission') status['permission'] = 'denied';
+      if (scenario == 'recipient') {
+        settings = SafetySettings(testMode: false, smsAuthorized: true);
+      }
+      if (scenario == 'test') settings = live.configure(testMode: true);
+      if (scenario == 'cooldown') status['waitMs'] = 500;
+      await sender.dispatch(payload);
+      await sender.dispatch(payload);
+      expect(
+        calls.map((c) => c.arguments['recipient']),
+        scenario == 'allowed'
+            ? [a.id, b.id]
+            : scenario == 'revoked'
+            ? [a.id]
+            : [],
+      );
+      for (final call in calls) {
+        expect(call.arguments['voiceSessionId'], 7);
+        expect(call.arguments['testMode'], false);
+        expect(call.arguments['authorized'], true);
+      }
+      if (scenario == 'allowed') expect(sender.outcomes.last.delivered, true);
+    });
+  }
   test(
     'bounded check only for authorized shake radio failures without cooldown',
     () {

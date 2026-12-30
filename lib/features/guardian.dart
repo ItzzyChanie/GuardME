@@ -1,3 +1,5 @@
+import 'voice_enrollment.dart';
+import 'voice_test.dart';
 import '../ui.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -75,13 +77,25 @@ class _GuardianPanelState extends State<GuardianPanel>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    refreshVoice();
+    voiceStatus.addListener(refreshStatus);
+    voiceTest.addListener(refreshStatus);
+    voiceTest.refresh();
     update();
+  }
+
+  void refreshStatus() {
+    if (mounted) setState(() {});
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     timer?.cancel();
-    if (state == AppLifecycleState.resumed) update();
+    if (state == AppLifecycleState.resumed) {
+      update();
+      refreshVoice();
+      voiceTest.refresh();
+    }
   }
 
   Future<void> update([String method = 'state', bool? enabled]) async {
@@ -126,6 +140,8 @@ class _GuardianPanelState extends State<GuardianPanel>
 
   @override
   void dispose() {
+    voiceStatus.removeListener(refreshStatus);
+    voiceTest.removeListener(refreshStatus);
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
     super.dispose();
@@ -143,9 +159,37 @@ class _GuardianPanelState extends State<GuardianPanel>
     final paused = motion && !active;
     final interrupted =
         active && ((data['gaps'] ?? 0) > 0 || (data['stalls'] ?? 0) > 0);
+    final setup = switch (voiceStatus.value) {
+      'Setup required' || 'Not set up' => true,
+      _ => false,
+    };
+    final voiceLabel = setup ? 'Setup required' : voiceTest.label;
     if (widget.settings) {
       return Column(
         children: [
+          settingSwitch(
+            Icons.mic_none,
+            'Voice Detection',
+            voiceStatus.value == 'Unavailable' && !voiceTest.permitted
+                ? 'Unavailable. GuardME is not listening.'
+                : !voiceTest.permitted
+                ? 'Enable Test Mode to listen.'
+                : voiceTest.testing
+                ? '$voiceLabel. Test SOS only. No SMS.'
+                : '$voiceLabel. May miss commands or trigger accidental emergency SMS. Keep GuardME open.',
+            blue,
+            voiceTest.on,
+            voiceTest.permitted && !setup ? voiceTest.toggle : null,
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () => showEnrollment(context),
+              icon: const Icon(Icons.chevron_right),
+              label: const Text('Voice Enrollment'),
+            ),
+          ),
+          const Divider(),
           settingSwitch(
             Icons.vibration,
             'Motion Detection',
@@ -225,7 +269,7 @@ class _GuardianPanelState extends State<GuardianPanel>
         running ? 'On' : 'Off',
         running,
       ),
-      (Icons.mic_none, 'Voice Detection', 'Unavailable', false),
+      (Icons.mic_none, 'Voice Detection', voiceLabel, voiceTest.listening),
       (
         Icons.sensors,
         'Motion Detection',
@@ -239,7 +283,9 @@ class _GuardianPanelState extends State<GuardianPanel>
         active,
       ),
     ];
-    final status = !available
+    final status = voiceTest.listening
+        ? (voiceTest.testing ? 'Testing voice' : 'Listening')
+        : !available
         ? 'Unavailable'
         : active
         ? 'Monitoring'

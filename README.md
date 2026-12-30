@@ -1,6 +1,14 @@
 # GuardME
 
-## Current release status
+## Part 6C accepted on 30 December 2026
+
+Voice Detection can start an emergency countdown while GuardME is open, unlocked and actively listening. It is optional and starts off. Keep Test Mode on for rehearsals. Changing mode stops the session. For live use, check the selected contacts, Automatic Emergency SMS consent and default SIM before switching on Voice Detection. A match can send real SMS when the countdown ends. Cancel on the original SOS sheet to stop the alert. After a live sheet closes, listening requires a fresh opt-in.
+
+On a Vivo V2061 the live trial took three spoken attempts. One selected contact confirmed one message through the owner. Android delivery remained unknown. Wind, fan airflow, other speakers and television can interfere. A genuine command can be missed and other sounds may trigger an alert. Manual SOS, shake, the widget and the Quick Settings tile remain available.
+
+See the [technical report](GuardME_Part6C_8_Live_Voice_SMS_and_Finalization_Report.md), [roadmap](GuardME_Part6C_Roadmap.md) and [Part 6D assessment handoff](docs/part-6d-handoff.md). The recovery tag is `part-6c-foreground-accepted`. The internal Android build uses an example package and debug signing identity. Public distribution remains deferred.
+
+## Retained features through Part 6B.1
 
 The owner accepted **Part 6B.1** on 26 December 2026 after all applicable physical checks and controlled live SMS tests passed on a Vivo V2061 running Android 12. See the [acceptance report](GuardME_Part6B_1_Restoration_Report.md) and [recovery tag](https://github.com/ItzzyChanie/GuardME/tree/part-6b1-accepted).
 

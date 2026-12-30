@@ -45,6 +45,10 @@ internal class SosGate {
         return event == id
     }
 
+    fun permitsVoice(host: Any, reserved: Long?, candidate: Long, test: Boolean,
+                     validSession: Boolean, id: String, now: Long): Boolean =
+        !test && validSession && reserved == candidate && permits(host, id, now)
+
     fun release(host: Any) {
         if (owner !== host) return
         owner = null

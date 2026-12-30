@@ -1,0 +1,107 @@
+{
+  "source": "google/fleurs",
+  "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+  "license": "CC-BY-4.0",
+  "terms": [
+    "help",
+    "help me",
+    "guardme help",
+    "guard me help",
+    "helpful",
+    "tulong",
+    "tulog",
+    "kulong",
+    "tulungan",
+    "tulungan nyoko",
+    "tulungan nyo ko",
+    "tulungan nyo ako",
+    "tulungan niyo ako",
+    "tulungan niyoko",
+    "tulungan niyo ko",
+    "tulungan ninyo ako"
+  ],
+  "files": [
+    {
+      "path": "data/fil_ph/train.tsv",
+      "sha256": "af55ce1e4bfa1e47b6675b9428d7268a53779e74144a956a844842c7210c529f",
+      "bytes": 1228039,
+      "rows": 1884,
+      "hits_unique_exact": {
+        "tulong": [
+          3,
+          2,
+          0
+        ],
+        "tulungan": [
+          1,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "path": "data/fil_ph/dev.tsv",
+      "sha256": "c91a86fbc6b62fb914787afb017a827efdea66931e2bc40489bca9257c1f5846",
+      "bytes": 277902,
+      "rows": 418,
+      "hits_unique_exact": {}
+    },
+    {
+      "path": "data/fil_ph/test.tsv",
+      "sha256": "3e23f5be5ebf6ae133fb2f2c3a9f4ef21498fc2de0ce9161b02b94b3f2bb553b",
+      "bytes": 676138,
+      "rows": 964,
+      "hits_unique_exact": {
+        "tulong": [
+          6,
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "path": "data/en_us/train.tsv",
+      "sha256": "3ccfc83672cc03a835143e325abb38b4163e3a21725bc1a7d1165bc309b95852",
+      "bytes": 1414907,
+      "rows": 2602,
+      "hits_unique_exact": {
+        "help": [
+          26,
+          14,
+          0
+        ],
+        "helpful": [
+          1,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "path": "data/en_us/dev.tsv",
+      "sha256": "9d57ee7e91e9d4c92edb39f6bbea668ef8dc2a3ff96eb510d5580b2ad05d17ec",
+      "bytes": 213065,
+      "rows": 394,
+      "hits_unique_exact": {
+        "help": [
+          3,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "path": "data/en_us/test.tsv",
+      "sha256": "74c046239374deeb60fa63f258f907388093a32bcaa3140965f70ef05c79f7ca",
+      "bytes": 367864,
+      "rows": 647,
+      "hits_unique_exact": {
+        "help": [
+          7,
+          4,
+          0
+        ]
+      }
+    }
+  ]
+}

@@ -9,6 +9,14 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : SosHost() {
+    internal val voicePresentation get() = foreground && !locked && hasWindowFocus() &&
+        window.decorView.isShown && getSystemService(PowerManager::class.java)!!.isInteractive
+    internal val voiceForeground get() = voicePresentation &&
+        sosGate.rejection(false, ShakeAlert.pending, 0L) == null
+    internal fun permitsVoiceSms(id: Long, event: String) =
+        voiceSetup?.monitor?.permitsSms(id, event) == true
+
+    private var voiceSetup: VoiceSetup? = null
     private var photoResult: MethodChannel.Result? = null
 
     @Deprecated("Android activity result bridge")
@@ -54,7 +62,10 @@ class MainActivity : SosHost() {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) sosGate.interrupt(this)
+        if (!hasFocus) {
+            voiceSetup?.monitor?.pause()
+            sosGate.interrupt(this)
+        }
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) ShakeAlert.deliver() else ShakeAlert.focusLost()
     }
@@ -74,7 +85,10 @@ class MainActivity : SosHost() {
     }
 
     override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
-        if (args?.contains("navigation") == true) {
+        if (args?.contains("voiceTest") == true) {
+            if (args.contains("checkNextStart")) voiceSetup?.monitor?.checkNextStart()
+            voiceSetup?.monitor?.dump(writer)
+        } else if (args?.contains("navigation") == true) {
             navigationSamples.forEach { writer.println("GMNav $it") }
             writer.println("GMNav " + compass.diagnostics())
         } else if (args?.contains("guardian") == true) {
@@ -85,6 +99,8 @@ class MainActivity : SosHost() {
     }
 
     override fun onDestroy() {
+        voiceSetup?.destroy()
+        voiceSetup = null
         compass.onCancel(null)
         sosGate.release(this)
         ShakeAlert.detach(this)
@@ -102,12 +118,15 @@ class MainActivity : SosHost() {
     }
 
     override fun onPause() {
+        voiceSetup?.monitor?.pause()
         sosGate.interrupt(this)
         ShakeAlert.focusLost()
         super.onPause()
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
+        if (code == VoiceMonitor.REQUEST) { voiceSetup?.monitor?.permissionResult(); return }
+        if (code == VoiceSetup.REQUEST) { voiceSetup?.permissionResult(); return }
         if (code == 7214 || code == 7215) {
             notificationResult?.success(if (code == 7215) GuardianService.allowed(this) else LocationRefreshService.allowed(this))
             notificationResult = null
@@ -118,6 +137,7 @@ class MainActivity : SosHost() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        voiceSetup = VoiceSetup(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/photo")
             .setMethodCallHandler { call, result ->
                 if (photoResult != null) return@setMethodCallHandler result.error("busy", null, null)

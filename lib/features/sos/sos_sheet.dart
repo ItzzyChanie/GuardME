@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../voice_test.dart';
 import '../../services/safety_location.dart';
 import '../../services/safety_services.dart';
 import '../../services/sos_coordinator.dart';
@@ -23,10 +24,12 @@ class SosSheet extends StatefulWidget {
     this.restoreMode,
     this.authorized = false,
     this.countdownSeconds = 3,
+    this.voiceId,
     this.trigger = SosTrigger.manual,
   });
 
   final List<TrustedContact> contacts;
+  final int? voiceId;
   final SosTrigger trigger;
   final Future<void> Function()? restoreMode;
   final bool testMode, authorized;
@@ -48,7 +51,9 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
   bool starting = false;
   bool get shortcut => isSosShortcut(widget.trigger);
   bool get _guardedSheet =>
-      _guardedShake || (kReleaseMode && widget.trigger == SosTrigger.manual);
+      widget.voiceId != null ||
+      _guardedShake ||
+      (kReleaseMode && widget.trigger == SosTrigger.manual);
   Timer? _exit;
 
   Future<void> _beginTile() async {
@@ -83,7 +88,19 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     _exit ??= Timer(const Duration(seconds: 3), closeTile);
   }
 
+  void _policy() {
+    if (!voiceTest.permitted ||
+        widget.testMode != voiceTest.testing ||
+        voiceTest.interrupted) {
+      sos.cancel();
+    }
+  }
+
   void _track() {
+    if (widget.voiceId != null) {
+      unawaited(voiceTest.outcome(sos.state.name, sos.countdownMs));
+      return;
+    }
     if (!_guardedShake) return;
     unawaited(
       shakeChannel.invokeMethod<void>('outcome', {
@@ -101,10 +118,21 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     starting = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      final ready = await shakeChannel.invokeMethod<bool>(
-        _guardedShake ? 'begin' : 'beginManual',
-        sos.duration,
-      );
+      final ready = widget.voiceId != null
+          ? widget.trigger == SosTrigger.voice &&
+                widget.testMode == voiceTest.testing &&
+                await voiceTest.verify('voiceVisible', {
+                  'id': widget.voiceId!,
+                  'seconds': sos.duration,
+                  'test': widget.testMode,
+                }) &&
+                widget.testMode == voiceTest.testing &&
+                voiceTest.permitted &&
+                !voiceTest.interrupted
+          : await shakeChannel.invokeMethod<bool>(
+              _guardedShake ? 'begin' : 'beginManual',
+              sos.duration,
+            );
       if (!mounted) return;
       if (ready != true ||
           ModalRoute.of(context)?.isCurrent != true ||
@@ -123,6 +151,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     sos = SosCoordinator(
       trigger: widget.trigger,
+      voiceId: widget.voiceId,
       restoreMode: widget.restoreMode,
       contacts: widget.contacts,
       testMode: widget.testMode,
@@ -135,6 +164,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
       sos.addListener(_tileStatus);
       WidgetsBinding.instance.addPostFrameCallback((_) => _beginTile());
     } else if (_guardedSheet) {
+      if (widget.voiceId != null) voiceTest.addListener(_policy);
       sos.addListener(_track);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -230,6 +260,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     _exit?.cancel();
     sos.removeListener(_tileStatus);
     _entrance?.removeStatusListener(_entered);
+    if (widget.voiceId != null) voiceTest.removeListener(_policy);
     sos.removeListener(_track);
     WidgetsBinding.instance.removeObserver(this);
     sos.dispose();
@@ -353,6 +384,11 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                             ? 'SHAKE SOS · SMS OFF'
                             : _guardedShake && !widget.testMode
                             ? 'REAL SMS · SHAKE SOS'
+                            : widget.trigger == SosTrigger.voice &&
+                                  !widget.testMode
+                            ? widget.authorized
+                                  ? 'REAL SMS · VOICE SOS'
+                                  : 'VOICE SOS · SMS OFF'
                             : widget.trigger != SosTrigger.manual
                             ? 'SIMULATION · NO SMS'
                             : widget.testMode
@@ -373,7 +409,8 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                                 SosTrigger.shake => 'Shake detected',
                                 SosTrigger.quickSettings ||
                                 SosTrigger.homeScreenWidget => 'GuardME SOS',
-                                SosTrigger.voice => 'Voice alert detected',
+                                SosTrigger.voice =>
+                                  'Triggered by Voice Detection',
                                 SosTrigger.impact => 'Fall or impact detected',
                               },
                         style: theme.textTheme.headlineSmall,

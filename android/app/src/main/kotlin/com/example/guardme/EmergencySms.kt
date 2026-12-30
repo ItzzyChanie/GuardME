@@ -158,7 +158,11 @@ class EmergencySms(private val activity: SosHost) {
         if (!WidgetRequest.matchesHost(activity is WidgetConfirmation, shortcut, widget, tile, shake) ||
             (activity is TileConfirmation && (debug || !activity.canSubmit(event))))
             return blocked("cancelled")
-        if (!shortcut && !shake && !debug && !sosGate.permits(activity, event, SystemClock.elapsedRealtime()))
+        val voiceId = call.argument<Number>("voiceSessionId")?.toLong()
+        if (voiceId != null) {
+            if (debug || widget || tile || shake || activity !is MainActivity ||
+                !activity.permitsVoiceSms(voiceId, event)) return blocked("cancelled")
+        } else if (!shortcut && !shake && !debug && !sosGate.permits(activity, event, SystemClock.elapsedRealtime()))
             return blocked("cancelled")
         if (shake && (debug || !ShakeAlert.canSubmit(event)))
             return blocked("cancelled")

@@ -1,0 +1,9 @@
+__pycache__/
+private/
+results/
+*.wav
+*.pcm
+*.flac
+*.mp3
+*.m4a
+manifest.csv

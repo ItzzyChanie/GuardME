@@ -1,7 +1,9 @@
 import 'package:guardme/services/link_free_sms.dart';
 import 'dart:async';
+import 'package:guardme/services/history.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:guardme/services/safety_location.dart';
@@ -77,6 +79,101 @@ void main() {
     second = TrustedContact(name: 'B', phone: '+12025550100');
     saved = SafetySettings(contacts: [first, second]);
   });
+  for (final mode in [true, false]) {
+    testWidgets(
+      'voice simulation rechecks Test Mode $mode and excludes alerts',
+      (t) async {
+        provider.on = false;
+        final records = <EmergencyEvent>[];
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          History.channel,
+          (call) async {
+            if (call.method == 'record') {
+              records.add(EmergencyEvent(call.arguments));
+            }
+            return null;
+          },
+        );
+        final sos = SosCoordinator(
+          trigger: SosTrigger.voice,
+          contacts: saved.recipients,
+          authorized: true,
+          readSettings: () async =>
+              saved.configure(testMode: mode, smsAuthorized: true),
+          location: SafetyLocation(provider: provider, now: () => time),
+        );
+        addTearDown(sos.dispose);
+        sos.start();
+        sos.start();
+        await t.pump(countdown);
+        await t.pump(budget);
+        expect(sos.state, mode ? SosState.simulated : SosState.cancelled);
+        expect(sos.sms.started, false);
+        expect(records.map((e) => e.id).toSet(), hasLength(1));
+        expect(records.last.method, 'Voice Detection');
+        expect(records.last.status, mode ? 'Simulation complete' : 'Cancelled');
+        expect(records.every((e) => e.test && !e.counted), true);
+        expect(supportsLiveTrigger(SosTrigger.voice), false);
+      },
+    );
+  }
+  for (final scenario in [
+    'cancel',
+    'mode changed',
+    'no consent',
+    'no session',
+    'authorized',
+  ]) {
+    testWidgets('live voice countdown $scenario', (t) async {
+      provider.on = false;
+      final submits = <MethodCall>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(smsChannel, (
+        call,
+      ) async {
+        if (call.method == 'check') {
+          return {'permission': 'granted', 'service': 'ready', 'sub': 2};
+        }
+        if (call.method == 'submit') {
+          submits.add(call);
+          return {'key': 'mock', 'parts': 1};
+        }
+        return [
+          {
+            'index': 0,
+            'status': 'sent',
+            'sent': {'code': -1, 'timestamp': 1000},
+          },
+        ];
+      });
+      final live = SafetySettings(
+        contacts: [first],
+        testMode: scenario == 'mode changed',
+        smsAuthorized: scenario != 'no consent',
+      );
+      final sos = SosCoordinator(
+        trigger: SosTrigger.voice,
+        voiceId: scenario == 'no session' ? null : 7,
+        testMode: false,
+        authorized: true,
+        expectedSub: 2,
+        contacts: live.recipients,
+        readSettings: () async => live,
+        location: SafetyLocation(provider: provider, now: () => time),
+      );
+      addTearDown(sos.dispose);
+      sos.start();
+      sos.start();
+      await t.pump(const Duration(seconds: 2));
+      expect(submits, isEmpty);
+      if (scenario == 'cancel') sos.cancel();
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(budget);
+      expect(submits, hasLength(scenario == 'authorized' ? 1 : 0));
+      if (submits.isNotEmpty) {
+        expect(submits.single.arguments['voiceSessionId'], 7);
+      }
+    });
+  }
   SosCoordinator event({Future<SafetySettings> Function()? read}) {
     final location = SafetyLocation(provider: provider, now: () => time);
     final sos = SosCoordinator(

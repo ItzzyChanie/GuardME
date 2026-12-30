@@ -1,0 +1,4 @@
+﻿<resources>
+    <!-- Only independently reviewed stable IDs may enter this list. No targets qualified yet. -->
+    <string-array name="verified_voice_targets" translatable="false" />
+</resources>

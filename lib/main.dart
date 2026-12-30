@@ -1,4 +1,5 @@
 import 'features/profile.dart';
+import 'features/voice_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'services/sos_coordinator.dart';
@@ -176,6 +177,17 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    voiceTest.onCandidate = (id) async {
+      final settings = _settings;
+      if (settings == null ||
+          !mounted ||
+          settings.testMode != voiceTest.testing ||
+          !voiceTest.listening ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      await _showSos(settings, trigger: SosTrigger.voice, voiceId: id);
+    };
     shakeChannel.setMethodCallHandler((call) async {
       if (call.method != 'shake') return;
       if (!kReleaseMode && _settings?.testMode != true) return;
@@ -226,6 +238,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    voiceTest.onCandidate = null;
     shakeChannel.setMethodCallHandler(null);
     automatic.dispose();
     super.dispose();
@@ -235,6 +248,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
     try {
       final settings = await widget.storage.read();
       if (mounted) setState(() => _settings = settings);
+      if (mounted) unawaited(voiceTest.policy(settings.testMode));
       await _syncShake(settings);
       if (mounted) _syncRefresh();
       unawaited(_cleanup());
@@ -250,6 +264,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       await widget.storage.write(settings);
       final saved = await widget.storage.read();
       if (mounted) setState(() => _settings = saved);
+      if (mounted) unawaited(voiceTest.policy(saved.testMode));
       await _syncShake(saved);
       if (mounted) _syncRefresh();
       if (saved.countdownSeconds != settings.countdownSeconds ||
@@ -271,6 +286,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
               true) {
         throw StateError('Could not arm diagnostic SMS');
       }
+      if (enabled != settings.testMode) await voiceTest.pause();
       await _save(settings.configure(testMode: enabled));
       if (kDebugMode && enabled) {
         // Simulation is already enforced by the saved setting.
@@ -294,12 +310,27 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   Future<void> _showSos(
     SafetySettings settings, {
     SosTrigger trigger = SosTrigger.manual,
+    int? voiceId,
   }) async {
     if (_sosOpen || _saving || settings != _settings) return;
     _sosOpen = true;
+    if (voiceId == null) unawaited(voiceTest.suspend());
     _syncRefresh();
     var reserved = false;
     try {
+      if (trigger == SosTrigger.voice) {
+        if (voiceId == null ||
+            settings.testMode != voiceTest.testing ||
+            !await voiceTest.verify('claimVoice', voiceId) ||
+            !mounted ||
+            !voiceTest.permitted ||
+            _saving ||
+            settings != _settings ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
+          return;
+        }
+      }
       if (kReleaseMode && trigger == SosTrigger.manual) {
         reserved =
             await shakeChannel.invokeMethod<bool>('reserveManual') == true;
@@ -321,6 +352,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
           heightFactor: 0.94,
           child: SosSheet(
             trigger: trigger,
+            voiceId: voiceId,
             location: SafetyLocation(
               store: locationStore,
               provider: profileD3 && !settings.testMode
@@ -343,6 +375,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       if (kReleaseMode && trigger == SosTrigger.shake) {
         await shakeChannel.invokeMethod('finish', false);
       }
+      await voiceTest.closed(voiceId);
       if (mounted) _syncRefresh();
     }
   }

@@ -419,13 +419,6 @@ class SettingsPage extends StatelessWidget {
             ]),
             group('SAFETY FEATURES', Icons.security),
             panel([
-              const ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.mic_none),
-                title: Text('Voice detection'),
-                subtitle: Text('Unavailable. GuardME is not listening.'),
-              ),
-              const Divider(),
               const GuardianPanel(settings: true),
               const Divider(),
               const _TileSettings(),

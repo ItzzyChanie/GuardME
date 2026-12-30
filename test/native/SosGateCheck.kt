@@ -40,5 +40,15 @@ fun main() {
         gate.release(host)
     }
     check(countdownMs(-1) == 3000L)
+    check(gate.reserve(host) && gate.begin(host, 0, 5))
+    check(!gate.permitsVoice(host, 7, 7, true, true, "test", 5000))
+    check(!gate.permitsVoice(host, 7, 8, false, true, "stale", 5000))
+    check(!gate.permitsVoice(host, 7, 7, false, false, "revoked", 5000))
+    check(!gate.permitsVoice(host, 7, 7, false, true, "early", 4999))
+    check(gate.permitsVoice(host, 7, 7, false, true, "live", 5000))
+    check(gate.permitsVoice(host, 7, 7, false, true, "live", 5001))
+    check(!gate.permitsVoice(host, 7, 7, false, true, "duplicate", 5002))
+    gate.interrupt(host)
+    check(!gate.permitsVoice(host, 7, 7, false, true, "live", 5003))
     println("SOS gate checks passed")
 }

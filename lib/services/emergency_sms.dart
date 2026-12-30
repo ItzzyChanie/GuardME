@@ -396,7 +396,9 @@ class AndroidSmsDispatcher implements SosDispatcher {
   bool stopped = false, started = false, submitted = false, closed = false;
   @override
   Future<Handoff> dispatch(SosPayload payload) async {
-    if (!supportsLiveTrigger(payload.trigger)) return Handoff.unavailable;
+    if (!supportsLiveTrigger(payload.trigger, voiceId: payload.voiceId)) {
+      return Handoff.unavailable;
+    }
     if (started || stopped) return Handoff.unavailable;
     started = true;
     final rehearsal = D3Preview.pending;
@@ -553,6 +555,8 @@ class AndroidSmsDispatcher implements SosDispatcher {
         final result = await smsChannel
             .invokeMapMethod<String, dynamic>('submit', {
               'event': payload.id,
+              if (payload.trigger == SosTrigger.voice)
+                'voiceSessionId': payload.voiceId,
               'shake': payload.trigger == SosTrigger.shake,
               'quickSettings': payload.trigger == SosTrigger.quickSettings,
               'homeScreenWidget':

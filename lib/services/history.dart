@@ -13,6 +13,7 @@ class EmergencyEvent {
   String get method => methods[data['method']] ?? 'Unknown';
   static const methods = {
     'manual': 'Manual',
+    'voice': 'Voice Detection',
     'shake': 'Shake',
     'quickSettings': 'Quick Settings',
     'homeScreenWidget': 'Home-screen widget',

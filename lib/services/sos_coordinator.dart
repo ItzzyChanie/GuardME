@@ -20,7 +20,8 @@ bool isSosShortcut(SosTrigger trigger) =>
     trigger == SosTrigger.quickSettings ||
     trigger == SosTrigger.homeScreenWidget;
 
-bool supportsLiveTrigger(SosTrigger trigger) =>
+bool supportsLiveTrigger(SosTrigger trigger, {int? voiceId}) =>
+    (trigger == SosTrigger.voice && voiceId != null && voiceId > 0) ||
     trigger == SosTrigger.manual ||
     (kReleaseMode && (trigger == SosTrigger.shake || isSosShortcut(trigger)));
 
@@ -47,6 +48,7 @@ enum SosState {
 class SosPayload {
   SosPayload({
     required this.id,
+    this.voiceId,
     required this.trigger,
     required this.created,
     required this.recipients,
@@ -63,6 +65,7 @@ class SosPayload {
              );
 
   final String id, message;
+  final int? voiceId;
   final SosTrigger trigger;
   final DateTime created;
   final List<TrustedContact> recipients;
@@ -152,6 +155,7 @@ class SosCoordinator extends ChangeNotifier {
     this.onOfflineSmsCompleted,
     this.restoreMode,
     this.testMode = true,
+    this.voiceId,
     this.authorized = false,
     int countdownSeconds = 3,
     this.dispatcher = const SimulationDispatcher(),
@@ -182,6 +186,7 @@ class SosCoordinator extends ChangeNotifier {
     authorizeFix: _location.authorized,
     restoreMode: restoreMode,
   );
+  final int? voiceId;
   final SosTrigger trigger;
   final _elapsed = Stopwatch();
   final _acquisition = Stopwatch();
@@ -262,6 +267,13 @@ class SosCoordinator extends ChangeNotifier {
 
   void start() {
     if (_disposed || _state != SosState.idle) return;
+    if (trigger == SosTrigger.voice &&
+        !testMode &&
+        !supportsLiveTrigger(trigger, voiceId: voiceId)) {
+      _state = SosState.disabled;
+      notifyListeners();
+      return;
+    }
     created = DateTime.now();
     final random = Random.secure();
     id = base64UrlEncode(List.generate(16, (_) => random.nextInt(256)));
@@ -295,6 +307,9 @@ class SosCoordinator extends ChangeNotifier {
       if (!active) return;
       final settings = await readSettings().timeout(const Duration(seconds: 3));
       if (!active) return;
+      if (trigger == SosTrigger.voice && settings.testMode != testMode) {
+        return cancel();
+      }
       final current = settings.recipients;
       final eligible = List<TrustedContact>.unmodifiable(
         current.where(
@@ -317,6 +332,7 @@ class SosCoordinator extends ChangeNotifier {
       }
       if (eligible.isEmpty) return _set(SosState.noContacts);
       final alert = SosPayload(
+        voiceId: testMode ? null : voiceId,
         id: id,
         created: created,
         trigger: trigger,
@@ -326,8 +342,19 @@ class SosCoordinator extends ChangeNotifier {
       payload = alert;
       _set(SosState.ready);
       if (_disposed || state != SosState.ready) return;
+      if (trigger == SosTrigger.voice && testMode) {
+        final outcome = await const SimulationDispatcher().dispatch(alert);
+        if (!_disposed && state == SosState.ready) {
+          _set(
+            outcome == Handoff.simulated ? SosState.simulated : SosState.failed,
+          );
+        }
+        return;
+      }
       if (!testMode && !settings.testMode) {
-        if (!supportsLiveTrigger(trigger)) return _set(SosState.disabled);
+        if (!supportsLiveTrigger(trigger, voiceId: voiceId)) {
+          return _set(SosState.disabled);
+        }
         if (!settings.smsAuthorized || !authorized) {
           return _set(SosState.disabled);
         }
