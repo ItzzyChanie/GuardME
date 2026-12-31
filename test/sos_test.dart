@@ -117,62 +117,80 @@ void main() {
       },
     );
   }
-  for (final scenario in [
-    'cancel',
-    'mode changed',
-    'no consent',
-    'no session',
-    'authorized',
-  ]) {
-    testWidgets('live voice countdown $scenario', (t) async {
-      provider.on = false;
-      final submits = <MethodCall>[];
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(smsChannel, (
-        call,
-      ) async {
-        if (call.method == 'check') {
-          return {'permission': 'granted', 'service': 'ready', 'sub': 2};
+  for (final source in [SosTrigger.voice, SosTrigger.impact]) {
+    final impact = source == SosTrigger.impact;
+    for (final scenario in [
+      'cancel',
+      'mode changed',
+      'no consent',
+      'no session',
+      'authorized',
+      if (impact) 'stale ticket',
+    ]) {
+      testWidgets('live $source countdown $scenario', (t) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              fallChannel,
+              (call) async =>
+                  call.method == 'valid' &&
+                  call.arguments == 7 &&
+                  scenario != 'stale ticket',
+            );
+        provider.on = false;
+        final submits = <MethodCall>[];
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(smsChannel, (
+          call,
+        ) async {
+          if (call.method == 'check') {
+            return {'permission': 'granted', 'service': 'ready', 'sub': 2};
+          }
+          if (call.method == 'submit') {
+            submits.add(call);
+            return {'key': 'mock', 'parts': 1};
+          }
+          return [
+            {
+              'index': 0,
+              'status': 'sent',
+              'sent': {'code': -1, 'timestamp': 1000},
+            },
+          ];
+        });
+        final live = SafetySettings(
+          contacts: [first],
+          testMode: scenario == 'mode changed',
+          smsAuthorized: scenario != 'no consent',
+        );
+        final sos = SosCoordinator(
+          trigger: source,
+          voiceId: impact || scenario == 'no session' ? null : 7,
+          fallId: !impact || scenario.contains('session') ? null : 7,
+          testMode: false,
+          authorized: true,
+          expectedSub: 2,
+          contacts: live.recipients,
+          readSettings: () async => live,
+          location: SafetyLocation(provider: provider, now: () => time),
+        );
+        addTearDown(sos.dispose);
+        sos.start();
+        sos.start();
+        await t.pump(const Duration(seconds: 2));
+        expect(submits, isEmpty);
+        if (scenario == 'cancel') sos.cancel();
+        await t.pump(const Duration(seconds: 1));
+        await t.pump(budget);
+        expect(submits, hasLength(scenario == 'authorized' ? 1 : 0));
+        if (submits.isNotEmpty) {
+          expect(
+            submits.single.arguments[impact
+                ? 'fallSessionId'
+                : 'voiceSessionId'],
+            7,
+          );
         }
-        if (call.method == 'submit') {
-          submits.add(call);
-          return {'key': 'mock', 'parts': 1};
-        }
-        return [
-          {
-            'index': 0,
-            'status': 'sent',
-            'sent': {'code': -1, 'timestamp': 1000},
-          },
-        ];
       });
-      final live = SafetySettings(
-        contacts: [first],
-        testMode: scenario == 'mode changed',
-        smsAuthorized: scenario != 'no consent',
-      );
-      final sos = SosCoordinator(
-        trigger: SosTrigger.voice,
-        voiceId: scenario == 'no session' ? null : 7,
-        testMode: false,
-        authorized: true,
-        expectedSub: 2,
-        contacts: live.recipients,
-        readSettings: () async => live,
-        location: SafetyLocation(provider: provider, now: () => time),
-      );
-      addTearDown(sos.dispose);
-      sos.start();
-      sos.start();
-      await t.pump(const Duration(seconds: 2));
-      expect(submits, isEmpty);
-      if (scenario == 'cancel') sos.cancel();
-      await t.pump(const Duration(seconds: 1));
-      await t.pump(budget);
-      expect(submits, hasLength(scenario == 'authorized' ? 1 : 0));
-      if (submits.isNotEmpty) {
-        expect(submits.single.arguments['voiceSessionId'], 7);
-      }
-    });
+    }
   }
   SosCoordinator event({Future<SafetySettings> Function()? read}) {
     final location = SafetyLocation(provider: provider, now: () => time);

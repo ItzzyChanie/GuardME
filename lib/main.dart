@@ -169,6 +169,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   SafetySettings? _settings;
   bool _loadFailed = false;
   bool _saving = false;
+  int? _currentFall;
   bool _sosOpen = false;
   int _tab = 0;
   final _mapSession = MapSession();
@@ -188,6 +189,33 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
       }
       await _showSos(settings, trigger: SosTrigger.voice, voiceId: id);
     };
+    fallChannel.setMethodCallHandler((call) async {
+      final id = call.arguments;
+      if (id is! int) return;
+      if (call.method == 'interrupted') {
+        interruptedFall.value = id;
+        return;
+      }
+      if (call.method != 'candidate') return;
+      final settings = _settings;
+      if (_currentFall == id) return;
+      if (!mounted ||
+          _sosOpen ||
+          _saving ||
+          settings == null ||
+          (!settings.testMode &&
+              (!settings.smsAuthorized || settings.recipients.isEmpty)) ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        await fallRequest('finish', id);
+        return;
+      }
+      _currentFall = id;
+      try {
+        await _showSos(settings, trigger: SosTrigger.impact, fallId: id);
+      } finally {
+        _currentFall = null;
+      }
+    });
     shakeChannel.setMethodCallHandler((call) async {
       if (call.method != 'shake') return;
       if (!kReleaseMode && _settings?.testMode != true) return;
@@ -207,6 +235,16 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   }
 
   Future<void> _syncShake(SafetySettings settings) async {
+    if (mounted) {
+      unawaited(
+        fallRequest('policy', {
+          'test': settings.testMode,
+          'authorized':
+              settings.smsAuthorized && settings.recipients.isNotEmpty,
+          'seconds': settings.countdownSeconds,
+        }),
+      );
+    }
     if (!kReleaseMode || !mounted) return;
     await shakeChannel.invokeMethod('policy', {
       // Motion consent controls detection. SMS consent is checked at dispatch.
@@ -239,6 +277,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     voiceTest.onCandidate = null;
+    fallChannel.setMethodCallHandler(null);
     shakeChannel.setMethodCallHandler(null);
     automatic.dispose();
     super.dispose();
@@ -286,7 +325,10 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
               true) {
         throw StateError('Could not arm diagnostic SMS');
       }
-      if (enabled != settings.testMode) await voiceTest.pause();
+      if (enabled != settings.testMode) {
+        unawaited(fallRequest('disarm'));
+        await voiceTest.pause();
+      }
       await _save(settings.configure(testMode: enabled));
       if (kDebugMode && enabled) {
         // Simulation is already enforced by the saved setting.
@@ -311,13 +353,26 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
     SafetySettings settings, {
     SosTrigger trigger = SosTrigger.manual,
     int? voiceId,
+    int? fallId,
   }) async {
     if (_sosOpen || _saving || settings != _settings) return;
     _sosOpen = true;
+    if (fallId == null) unawaited(fallRequest('busy', true));
     if (voiceId == null) unawaited(voiceTest.suspend());
     _syncRefresh();
     var reserved = false;
     try {
+      if (trigger == SosTrigger.impact &&
+          (fallId == null ||
+              !await fallRequest('claim', fallId) ||
+              !mounted ||
+              settings != _settings ||
+              _saving ||
+              interruptedFall.value == fallId ||
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.resumed)) {
+        return;
+      }
       if (trigger == SosTrigger.voice) {
         if (voiceId == null ||
             settings.testMode != voiceTest.testing ||
@@ -353,6 +408,7 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
           child: SosSheet(
             trigger: trigger,
             voiceId: voiceId,
+            fallId: fallId,
             location: SafetyLocation(
               store: locationStore,
               provider: profileD3 && !settings.testMode
@@ -372,9 +428,12 @@ class _SafetyHomeState extends State<_SafetyHome> with WidgetsBindingObserver {
     } finally {
       if (reserved) await shakeChannel.invokeMethod<void>('endManual');
       _sosOpen = false;
+      if (fallId == null) unawaited(fallRequest('busy', false));
       if (kReleaseMode && trigger == SosTrigger.shake) {
         await shakeChannel.invokeMethod('finish', false);
       }
+      // Voice rechecks the shared gate before resuming a suspended rehearsal.
+      if (fallId != null) await fallRequest('finish', fallId);
       await voiceTest.closed(voiceId);
       if (mounted) _syncRefresh();
     }

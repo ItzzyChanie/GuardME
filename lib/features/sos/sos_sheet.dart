@@ -25,11 +25,12 @@ class SosSheet extends StatefulWidget {
     this.authorized = false,
     this.countdownSeconds = 3,
     this.voiceId,
+    this.fallId,
     this.trigger = SosTrigger.manual,
   });
 
   final List<TrustedContact> contacts;
-  final int? voiceId;
+  final int? voiceId, fallId;
   final SosTrigger trigger;
   final Future<void> Function()? restoreMode;
   final bool testMode, authorized;
@@ -51,6 +52,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
   bool starting = false;
   bool get shortcut => isSosShortcut(widget.trigger);
   bool get _guardedSheet =>
+      widget.fallId != null ||
       widget.voiceId != null ||
       _guardedShake ||
       (kReleaseMode && widget.trigger == SosTrigger.manual);
@@ -88,6 +90,13 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     _exit ??= Timer(const Duration(seconds: 3), closeTile);
   }
 
+  void _fallPolicy() {
+    if (interruptedFall.value == widget.fallId && mounted) {
+      sos.cancel();
+      if (sos.state == SosState.idle) _close();
+    }
+  }
+
   void _policy() {
     if (!voiceTest.permitted ||
         widget.testMode != voiceTest.testing ||
@@ -118,7 +127,15 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     starting = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      final ready = widget.voiceId != null
+      final ready = widget.fallId != null
+          ? widget.trigger == SosTrigger.impact &&
+                await fallRequest('visible', {
+                  'test': widget.testMode,
+                  'id': widget.fallId,
+                  'seconds': sos.duration,
+                }) &&
+                interruptedFall.value != widget.fallId
+          : widget.voiceId != null
           ? widget.trigger == SosTrigger.voice &&
                 widget.testMode == voiceTest.testing &&
                 await voiceTest.verify('voiceVisible', {
@@ -152,6 +169,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     sos = SosCoordinator(
       trigger: widget.trigger,
       voiceId: widget.voiceId,
+      fallId: widget.fallId,
       restoreMode: widget.restoreMode,
       contacts: widget.contacts,
       testMode: widget.testMode,
@@ -164,6 +182,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
       sos.addListener(_tileStatus);
       WidgetsBinding.instance.addPostFrameCallback((_) => _beginTile());
     } else if (_guardedSheet) {
+      if (widget.fallId != null) interruptedFall.addListener(_fallPolicy);
       if (widget.voiceId != null) voiceTest.addListener(_policy);
       sos.addListener(_track);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -260,6 +279,7 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
     _exit?.cancel();
     sos.removeListener(_tileStatus);
     _entrance?.removeStatusListener(_entered);
+    if (widget.fallId != null) interruptedFall.removeListener(_fallPolicy);
     if (widget.voiceId != null) voiceTest.removeListener(_policy);
     sos.removeListener(_track);
     WidgetsBinding.instance.removeObserver(this);
@@ -389,6 +409,11 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                             ? widget.authorized
                                   ? 'REAL SMS · VOICE SOS'
                                   : 'VOICE SOS · SMS OFF'
+                            : widget.trigger == SosTrigger.impact &&
+                                  !widget.testMode
+                            ? widget.authorized
+                                  ? 'REAL SMS \u00b7 HARD FALL SOS'
+                                  : 'HARD FALL SOS \u00b7 SMS OFF'
                             : widget.trigger != SosTrigger.manual
                             ? 'SIMULATION · NO SMS'
                             : widget.testMode
@@ -411,14 +436,19 @@ class _SosSheetState extends State<SosSheet> with WidgetsBindingObserver {
                                 SosTrigger.homeScreenWidget => 'GuardME SOS',
                                 SosTrigger.voice =>
                                   'Triggered by Voice Detection',
-                                SosTrigger.impact => 'Fall or impact detected',
+                                SosTrigger.impact =>
+                                  'Triggered by Hard Fall Detection',
                               },
                         style: theme.textTheme.headlineSmall,
                       ),
                       const SizedBox(height: 16),
                       if (canCancel) ...[
                         Text(
-                          sos.disabledShake
+                          widget.trigger == SosTrigger.impact
+                              ? widget.testMode
+                                    ? 'Potential fall. Test Mode only. No SMS will be sent.'
+                                    : 'Potential hard fall. Cancel to stop emergency SMS.'
+                              : sos.disabledShake
                               ? 'Automatic Emergency SMS is off.'
                               : widget.contacts.isEmpty
                               ? 'No emergency contacts selected.'

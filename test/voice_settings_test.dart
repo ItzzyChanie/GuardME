@@ -34,6 +34,7 @@ void main() {
           .toList();
       expect(tiles.map((e) => (e.title! as Text).data), [
         'Voice Detection',
+        'Hard Fall Detection',
         'Motion Detection',
         'Background Protection',
       ]);

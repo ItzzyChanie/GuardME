@@ -1,5 +1,7 @@
 # Part 6D.0 assessment handoff
 
+> Historical milestone evidence. Scope and pending actions below refer to that stage. See the [official foreground acceptance and limitations](../GuardME_Part6D_Official_Finalization_and_GitHub_Backup_Report.md).
+
 Start from `part-6c-foreground-accepted` after authorization. The original experiments are preserved separately in local recovery commit `7da8f57` and the December 30 recovery archive. The local commit is not an ancestor of the published source. Use a read-only comparison first.
 
 ## Original sources

@@ -140,7 +140,7 @@ void main() {
           .first;
       final tile = find
           .ancestor(
-            of: find.byIcon(Icons.sensors),
+            of: find.byIcon(Icons.personal_injury_outlined),
             matching: find.byType(Container),
           )
           .first;
@@ -176,6 +176,70 @@ void main() {
     }
     await t.pumpWidget(const SizedBox());
   });
+  for (final dark in [false, true]) {
+    testWidgets('Vivo compact Guardian and full arrow travel dark=$dark', (
+      t,
+    ) async {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.runAsync(() async {
+        final fonts = FontLoader('Plus Jakarta Sans')
+          ..addFont(rootBundle.load('assets/fonts/PlusJakartaSans.ttf'));
+        await fonts.load();
+      });
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.75;
+      addTearDown(t.view.reset);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('guardme/emergency_sms'),
+        (call) async => {
+          'service': 'ready',
+          'permission': 'granted',
+          'simSlot': 1,
+          'carrier': 'TNT',
+        },
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            fontFamily: 'Plus Jakarta Sans',
+            brightness: dark ? Brightness.dark : Brightness.light,
+          ),
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.only(top: 96, bottom: 120),
+              child: Dashboard(
+                activate: () {},
+                authorized: true,
+                testMode: true,
+                setMode: null,
+                contacts: () {},
+                count: 1,
+                tips: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final arrow = find.byTooltip('Scroll to Safety Analytics');
+      final guardian = t.getRect(find.byType(GuardianPanel));
+      final sos = t.getRect(find.text('SOS'));
+      expect(guardian.height, lessThan(154));
+      expect(sos.top, greaterThan(guardian.bottom));
+      expect(find.text('SOS').hitTestable(), findsOneWidget);
+      final viewport = t.getRect(find.byType(SingleChildScrollView).first);
+      await t.pump(const Duration(milliseconds: 1500));
+      for (int i = 0; i <= 16; i++) {
+        final rect = t.getRect(arrow);
+        expect(rect.top, greaterThan(sos.bottom));
+        expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
+        expect(arrow.hitTestable(), findsOneWidget);
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
   testWidgets('Home arrow bounces and scrolls to Safety Analytics', (
     tester,
   ) async {

@@ -1,5 +1,17 @@
 # GuardME
 
+## Part 6D accepted on 31 December 2026
+
+Hard Fall Detection is optional and off by default. Use Test Mode for rehearsal. Live monitoring requires GuardME open and unlocked, both motion sensors, selected contacts, Automatic Emergency SMS consent and explicit confirmation in Settings. A potential fall opens the shared countdown. Cancel SOS stops the alert before submission. Changing mode disarms monitoring.
+
+A controlled test reached one consenting recipient after a TNT reload. Android reported delivery and the recipient separately confirmed one message with coordinates and a timestamp. A previous attempt failed with modem error 16. The cause was not established.
+
+This experimental detector can miss falls or activate accidentally. A phone drop can resemble a fall. Human-fall recognition accuracy and background reliability remain unverified. Personalized foreground Tulong remains the qualified voice scope.
+
+[Acceptance report](GuardME_Part6D_Official_Finalization_and_GitHub_Backup_Report.md) · [Roadmap](GuardME_Part6C_Roadmap.md) · [Preservation](docs/part-6d-preservation.md) · [Part 6E handoff](docs/part-6e-handoff.md)
+
+Recovery tag `part-6d-foreground-integration-accepted` preserves the accepted foreground implementation. The internal APK is unsuitable for public app distribution.
+
 ## Part 6C accepted on 30 December 2026
 
 Voice Detection can start an emergency countdown while GuardME is open, unlocked and actively listening. It is optional and starts off. Keep Test Mode on for rehearsals. Changing mode stops the session. For live use, check the selected contacts, Automatic Emergency SMS consent and default SIM before switching on Voice Detection. A match can send real SMS when the countdown ends. Cancel on the original SOS sheet to stop the alert. After a live sheet closes, listening requires a fresh opt-in.

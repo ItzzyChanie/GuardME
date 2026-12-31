@@ -264,10 +264,10 @@ class _DashboardState extends State<Dashboard> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        panel([const GuardianPanel()], padding: 8, radius: 22),
-        const SizedBox(height: 8),
+        panel([const GuardianPanel()], padding: 5, radius: 22),
+        const SizedBox(height: 5),
         Center(child: _SosButton(widget.activate)),
-        const SizedBox(height: 8),
+        const SizedBox(height: 5),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Text(
@@ -300,8 +300,11 @@ class _DashboardState extends State<Dashboard> {
                 : '${widget.count} trusted ${widget.count == 1 ? "contact" : "contacts"} selected.',
           ),
         ),
-        Center(child: _AnalyticsArrow(onPressed: scrollToAnalytics)),
-        const SizedBox(height: 8),
+        // Reserve the full 14% travel of the 48dp action above analytics.
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Center(child: _AnalyticsArrow(onPressed: scrollToAnalytics)),
+        ),
         ListenableBuilder(
           listenable: Listenable.merge([History.instance, ArrivalLog.shared]),
           builder: (context, _) {

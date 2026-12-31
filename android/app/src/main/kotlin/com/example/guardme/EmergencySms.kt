@@ -150,6 +150,8 @@ class EmergencySms(private val activity: SosHost) {
         if (!activity.foreground || !activity.hasWindowFocus() ||
             call.argument<Boolean>("authorized") != true || call.argument<Boolean>("testMode") != false)
             return blocked("blocked")
+        if (call.argument<String>("detector") == "impact")
+            return blocked("blocked")
         val event = call.argument<String>("event") ?: return blocked("invalid")
         val widget = call.argument<Boolean>("homeScreenWidget") == true
         val tile = call.argument<Boolean>("quickSettings") == true
@@ -159,7 +161,13 @@ class EmergencySms(private val activity: SosHost) {
             (activity is TileConfirmation && (debug || !activity.canSubmit(event))))
             return blocked("cancelled")
         val voiceId = call.argument<Number>("voiceSessionId")?.toLong()
-        if (voiceId != null) {
+        val fallId = call.argument<Number>("fallSessionId")?.toLong()
+        val impact = call.argument<String>("source") == "impact"
+        if (impact || fallId != null) {
+            if (!impact || fallId == null || voiceId != null || widget || tile || shake || debug ||
+                activity !is MainActivity || !activity.permitsImpactSms(fallId, event))
+                return blocked("cancelled")
+        } else if (voiceId != null) {
             if (debug || widget || tile || shake || activity !is MainActivity ||
                 !activity.permitsVoiceSms(voiceId, event)) return blocked("cancelled")
         } else if (!shortcut && !shake && !debug && !sosGate.permits(activity, event, SystemClock.elapsedRealtime()))
@@ -203,6 +211,10 @@ class EmergencySms(private val activity: SosHost) {
             if (debug && !prefs.getBoolean("profileDArmed", false)) {
                 attempt.clear()
                 return blocked("unarmed")
+            }
+            if (fallId != null && (activity !is MainActivity || !activity.permitsImpactSms(fallId, event))) {
+                attempt.clear()
+                return blocked("cancelled")
             }
             // Native calls are serialized on the main looper. Persist before the
             // irreversible call, including when its eventual outcome is unknown.

@@ -1,5 +1,13 @@
 # GuardME changelog
 
+## Part 6D accepted on 31 December 2026
+
+- Restored the optional foreground Hard Fall Detection switch and four aligned Guardian cards. The compact layout retains the primary SOS size and makes the animated arrow visible.
+- Synchronized motion streams and bounded the original detector’s decision windows. Preserved the original detector as a comparison control. Documented missed exploratory cases and ambiguous phone drops.
+- Integrated impact requests with the existing visible countdown, cancellation, live authorization, cooldown, deduplication, history and analytics. Corrected the live heading and kept synthetic replay isolated.
+- Retained the failed modem-error-16 drill. A separately approved retry after a TNT reload produced one confirmed send, one Android delivery confirmation and independent confirmation from one recipient.
+- See the [official report](GuardME_Part6D_Official_Finalization_and_GitHub_Backup_Report.md) for evidence, limits and preservation checks.
+
 ## Part 6C accepted on 30 December 2026
 
 - Added opt-in personalized foreground recognition using MFCC and DTW, encrypted enrollment, adaptive segmentation and negative reference matching.

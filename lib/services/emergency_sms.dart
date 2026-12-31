@@ -396,7 +396,11 @@ class AndroidSmsDispatcher implements SosDispatcher {
   bool stopped = false, started = false, submitted = false, closed = false;
   @override
   Future<Handoff> dispatch(SosPayload payload) async {
-    if (!supportsLiveTrigger(payload.trigger, voiceId: payload.voiceId)) {
+    if (!supportsLiveTrigger(
+      payload.trigger,
+      voiceId: payload.voiceId,
+      fallId: payload.fallId,
+    )) {
       return Handoff.unavailable;
     }
     if (started || stopped) return Handoff.unavailable;
@@ -545,6 +549,21 @@ class AndroidSmsDispatcher implements SosDispatcher {
             continue;
           }
         }
+        if (payload.trigger == SosTrigger.impact) {
+          final current = await read().timeout(const Duration(seconds: 3));
+          if (current.testMode ||
+              !current.smsAuthorized ||
+              !current.recipients.any(
+                (c) =>
+                    c.id == contact.id &&
+                    TrustedContact.normalizePhone(c.phone) == phone,
+              ) ||
+              interruptedFall.value == payload.fallId ||
+              !await fallRequest('valid', payload.fallId)) {
+            row.issue = 'cancelled';
+            continue;
+          }
+        }
         update(SosState.submitting);
         if (stopped) {
           row.issue = 'cancelled';
@@ -555,6 +574,9 @@ class AndroidSmsDispatcher implements SosDispatcher {
         final result = await smsChannel
             .invokeMapMethod<String, dynamic>('submit', {
               'event': payload.id,
+              'source': payload.trigger.name,
+              if (payload.trigger == SosTrigger.impact)
+                'fallSessionId': payload.fallId,
               if (payload.trigger == SosTrigger.voice)
                 'voiceSessionId': payload.voiceId,
               'shake': payload.trigger == SosTrigger.shake,

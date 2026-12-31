@@ -149,6 +149,13 @@ class _GuardianPanelState extends State<GuardianPanel>
 
   @override
   Widget build(BuildContext context) {
+    final fall = data['fall'] == true;
+    final fallTest = data['fallTest'] == true;
+    final liveReady = data['fallLive'] == true;
+    final hasSensors = data['fallAvailable'] == true;
+    final fallStatus = data['fallStatus'] as String? ?? 'Unavailable';
+    final monitoringFall =
+        fallStatus == 'Monitoring - Test' || fallStatus == 'Monitoring';
     final active = data['active'] == true;
     final running =
         data['service'] == true && active && data['notifications'] != false;
@@ -188,6 +195,51 @@ class _GuardianPanelState extends State<GuardianPanel>
               icon: const Icon(Icons.chevron_right),
               label: const Text('Voice Enrollment'),
             ),
+          ),
+          const Divider(),
+          settingSwitch(
+            Icons.personal_injury_outlined,
+            'Hard Fall Detection',
+            !hasSensors
+                ? 'Accelerometer and gyroscope required.'
+                : !fallTest && !liveReady
+                ? 'Check Automatic Emergency SMS and selected contacts, or use Test Mode.'
+                : fallStatus == 'Unavailable'
+                ? 'Sensor unavailable. Try again.'
+                : fallTest
+                ? 'Detect potential falls in Test Mode only.'
+                : 'Potential falls can start an SOS while GuardME is open.',
+            violet,
+            fall,
+            fall || (hasSensors && (fallTest || liveReady))
+                ? (v) async {
+                    if (!v || fallTest) return update('fall', v);
+                    final accepted = await showDialog<bool>(
+                      context: context,
+                      builder: (dialog) => AlertDialog(
+                        title: const Text('Enable live fall alerts?'),
+                        content: const Text(
+                          'This experimental detector may miss falls or activate accidentally. While GuardME is open, a potential fall starts a countdown and sends real SMS to selected contacts unless you cancel.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialog, false),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialog, true),
+                            child: const Text('Enable live alerts'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (mounted &&
+                        accepted == true &&
+                        data['fallLive'] == true) {
+                      await update('confirmLiveFall', true);
+                    }
+                  }
+                : null,
           ),
           const Divider(),
           settingSwitch(
@@ -282,9 +334,17 @@ class _GuardianPanelState extends State<GuardianPanel>
             : 'Off',
         active,
       ),
+      (
+        Icons.personal_injury_outlined,
+        'Hard Fall Detection',
+        fallStatus,
+        monitoringFall,
+      ),
     ];
     final status = voiceTest.listening
         ? (voiceTest.testing ? 'Testing voice' : 'Listening')
+        : monitoringFall
+        ? 'Monitoring'
         : !available
         ? 'Unavailable'
         : active
@@ -310,63 +370,90 @@ class _GuardianPanelState extends State<GuardianPanel>
               child: FittedBox(
                 alignment: Alignment.centerRight,
                 fit: BoxFit.scaleDown,
-                child: badge(status, color: active ? green : muted),
+                child: badge(
+                  status,
+                  color: active || monitoringFall ? green : muted,
+                ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 5),
         LayoutBuilder(
           builder: (context, constraints) {
             const gap = 8.0;
             final textScale = MediaQuery.textScalerOf(context).scale(13) / 13;
-            final compact = constraints.maxWidth >= 270 * textScale;
+            final compact = constraints.maxWidth >= 280 * textScale;
             final columns = compact
-                ? 3
+                ? 4
                 : constraints.maxWidth >= 190 * textScale
                 ? 2
                 : 1;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
+            // Fitted labels can have different natural heights. Stretch only
+            // within each row, using its tallest tile as the shared constraint.
+            return Column(
               children: [
-                for (final item in items)
-                  SizedBox(
-                    width:
-                        (constraints.maxWidth - gap * (columns - 1)) / columns,
-                    child: panel(
-                      [
-                        Icon(item.$1, color: accent(context, blue)),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            columns == 1
-                                ? item.$2
-                                : item.$2.replaceFirst(' ', '\n'),
-                            semanticsLabel: item.$2.replaceFirst('\n', ' '),
-                            textAlign: TextAlign.center,
-                            style: labelStyle.copyWith(fontSize: 13),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            item.$3,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: accent(context, item.$4 ? green : muted),
+                for (var start = 0; start < items.length; start += columns) ...[
+                  if (start > 0) const SizedBox(height: gap),
+                  Table(
+                    defaultVerticalAlignment:
+                        TableCellVerticalAlignment.intrinsicHeight,
+                    columnWidths: {
+                      for (int i = 1; i < columns * 2 - 1; i += 2)
+                        i: const FixedColumnWidth(gap),
+                    },
+                    children: [
+                      TableRow(
+                        children: [
+                          for (final (index, item)
+                              in items.skip(start).take(columns).indexed) ...[
+                            if (index > 0) const SizedBox(width: gap),
+                            panel(
+                              [
+                                Icon(item.$1, color: accent(context, blue)),
+                                SizedBox(height: compact ? 2 : 4),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    columns == 1
+                                        ? item.$2
+                                        : item.$2 == 'Hard Fall Detection'
+                                        ? 'Hard Fall\nDetection'
+                                        : item.$2.replaceFirst(' ', '\n'),
+                                    semanticsLabel: item.$2.replaceFirst(
+                                      '\n',
+                                      ' ',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: labelStyle.copyWith(fontSize: 13),
+                                  ),
+                                ),
+                                SizedBox(height: compact ? 2 : 4),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    item.$3,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: accent(
+                                        context,
+                                        item.$4 ? green : muted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              padding: compact ? 4 : 8,
+                              color: soft,
+                              radius: 12,
                             ),
-                          ),
-                        ),
-                      ],
-                      padding: compact ? 5 : 8,
-                      color: soft,
-                      radius: 12,
-                    ),
+                          ],
+                        ],
+                      ),
+                    ],
                   ),
+                ],
               ],
             );
           },

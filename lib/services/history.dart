@@ -15,6 +15,8 @@ class EmergencyEvent {
     'manual': 'Manual',
     'voice': 'Voice Detection',
     'shake': 'Shake',
+    'impact': 'Hard Fall Detection',
+    'fallDrill': 'Hard Fall integration test',
     'quickSettings': 'Quick Settings',
     'homeScreenWidget': 'Home-screen widget',
   };

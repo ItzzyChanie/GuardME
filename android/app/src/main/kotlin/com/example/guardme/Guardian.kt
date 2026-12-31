@@ -19,6 +19,7 @@ object Guardian : SensorEventListener {
     private val intent get() = Intent(app, GuardianService::class.java)
     private val stats = MotionStats()
     private val detector = ShakeDetector()
+    internal val fallSensitivity get() = sensitivity
     private var sensitivity = "Medium"
     private var supervised = false
     private var lease: PowerManager.WakeLock? = null

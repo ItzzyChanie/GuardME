@@ -13,6 +13,19 @@ import 'safety_services.dart';
 
 part 'emergency_sms.dart';
 
+const fallChannel = MethodChannel('guardme/fallTest');
+final interruptedFall = ValueNotifier<int?>(null);
+
+Future<bool> fallRequest(String method, [Object? args]) async {
+  try {
+    return await fallChannel.invokeMethod<bool>(method, args) == true;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
+    return false;
+  }
+}
+
 const shakeChannel = MethodChannel('guardme/shake');
 const supervised = bool.fromEnvironment('GUARDME_SUPERVISED');
 
@@ -20,7 +33,11 @@ bool isSosShortcut(SosTrigger trigger) =>
     trigger == SosTrigger.quickSettings ||
     trigger == SosTrigger.homeScreenWidget;
 
-bool supportsLiveTrigger(SosTrigger trigger, {int? voiceId}) =>
+bool supportsLiveTrigger(SosTrigger trigger, {int? voiceId, int? fallId}) =>
+    (trigger == SosTrigger.impact &&
+        fallId != null &&
+        fallId > 0 &&
+        voiceId == null) ||
     (trigger == SosTrigger.voice && voiceId != null && voiceId > 0) ||
     trigger == SosTrigger.manual ||
     (kReleaseMode && (trigger == SosTrigger.shake || isSosShortcut(trigger)));
@@ -49,6 +66,7 @@ class SosPayload {
   SosPayload({
     required this.id,
     this.voiceId,
+    this.fallId,
     required this.trigger,
     required this.created,
     required this.recipients,
@@ -65,7 +83,7 @@ class SosPayload {
              );
 
   final String id, message;
-  final int? voiceId;
+  final int? voiceId, fallId;
   final SosTrigger trigger;
   final DateTime created;
   final List<TrustedContact> recipients;
@@ -155,6 +173,7 @@ class SosCoordinator extends ChangeNotifier {
     this.onOfflineSmsCompleted,
     this.restoreMode,
     this.testMode = true,
+    this.fallId,
     this.voiceId,
     this.authorized = false,
     int countdownSeconds = 3,
@@ -174,6 +193,7 @@ class SosCoordinator extends ChangeNotifier {
   SosDispatchResult? offlineResult;
   final int expectedSub;
   final Future<void> Function()? restoreMode;
+  final int? fallId;
   final bool testMode, authorized;
   late final sms = AndroidSmsDispatcher(
     readSettings,
@@ -267,9 +287,9 @@ class SosCoordinator extends ChangeNotifier {
 
   void start() {
     if (_disposed || _state != SosState.idle) return;
-    if (trigger == SosTrigger.voice &&
+    if ((trigger == SosTrigger.voice || trigger == SosTrigger.impact) &&
         !testMode &&
-        !supportsLiveTrigger(trigger, voiceId: voiceId)) {
+        !supportsLiveTrigger(trigger, voiceId: voiceId, fallId: fallId)) {
       _state = SosState.disabled;
       notifyListeners();
       return;
@@ -302,12 +322,27 @@ class SosCoordinator extends ChangeNotifier {
 
   Future<void> _prepare() async {
     try {
+      if (trigger == SosTrigger.impact) {
+        final id = fallId;
+        if (id == null ||
+            (await readSettings().timeout(
+                  const Duration(seconds: 3),
+                )).testMode !=
+                testMode ||
+            !await fallRequest('valid', id) ||
+            interruptedFall.value == id) {
+          return cancel();
+        }
+        if (!active) return;
+        if (testMode && _snapshot.isEmpty) return _set(SosState.simulated);
+      }
       if (_snapshot.isEmpty) return _set(SosState.noContacts);
       final result = await _pendingFix!;
       if (!active) return;
       final settings = await readSettings().timeout(const Duration(seconds: 3));
       if (!active) return;
-      if (trigger == SosTrigger.voice && settings.testMode != testMode) {
+      if ((trigger == SosTrigger.voice || trigger == SosTrigger.impact) &&
+          settings.testMode != testMode) {
         return cancel();
       }
       final current = settings.recipients;
@@ -333,6 +368,7 @@ class SosCoordinator extends ChangeNotifier {
       if (eligible.isEmpty) return _set(SosState.noContacts);
       final alert = SosPayload(
         voiceId: testMode ? null : voiceId,
+        fallId: testMode ? null : fallId,
         id: id,
         created: created,
         trigger: trigger,
@@ -342,7 +378,17 @@ class SosCoordinator extends ChangeNotifier {
       payload = alert;
       _set(SosState.ready);
       if (_disposed || state != SosState.ready) return;
-      if (trigger == SosTrigger.voice && testMode) {
+      if (trigger == SosTrigger.impact) {
+        if (settings.testMode != testMode ||
+            fallId == null ||
+            !await fallRequest('valid', fallId) ||
+            interruptedFall.value == fallId) {
+          return cancel();
+        }
+        if (_disposed || state != SosState.ready) return;
+      }
+      if (testMode &&
+          (trigger == SosTrigger.impact || trigger == SosTrigger.voice)) {
         final outcome = await const SimulationDispatcher().dispatch(alert);
         if (!_disposed && state == SosState.ready) {
           _set(
@@ -352,7 +398,7 @@ class SosCoordinator extends ChangeNotifier {
         return;
       }
       if (!testMode && !settings.testMode) {
-        if (!supportsLiveTrigger(trigger, voiceId: voiceId)) {
+        if (!supportsLiveTrigger(trigger, voiceId: voiceId, fallId: fallId)) {
           return _set(SosState.disabled);
         }
         if (!settings.smsAuthorized || !authorized) {

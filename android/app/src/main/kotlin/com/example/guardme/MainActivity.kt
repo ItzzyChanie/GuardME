@@ -16,6 +16,9 @@ class MainActivity : SosHost() {
     internal fun permitsVoiceSms(id: Long, event: String) =
         voiceSetup?.monitor?.permitsSms(id, event) == true
 
+    internal fun permitsImpactSms(id: Long, event: String) = falls?.permitsSms(id, event) == true
+
+    private var falls: FallMonitor? = null
     private var voiceSetup: VoiceSetup? = null
     private var photoResult: MethodChannel.Result? = null
 
@@ -67,6 +70,7 @@ class MainActivity : SosHost() {
             sosGate.interrupt(this)
         }
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) falls?.reconcile() else falls?.interrupt()
         if (hasFocus) ShakeAlert.deliver() else ShakeAlert.focusLost()
     }
     private val refreshIntent get() = Intent(this, LocationRefreshService::class.java)
@@ -99,6 +103,8 @@ class MainActivity : SosHost() {
     }
 
     override fun onDestroy() {
+        falls?.destroy()
+        falls = null
         voiceSetup?.destroy()
         voiceSetup = null
         compass.onCancel(null)
@@ -113,11 +119,13 @@ class MainActivity : SosHost() {
 
     override fun onResume() {
         super.onResume()
+        falls?.reconcile()
         compass.start()
         ShakeAlert.deliver()
     }
 
     override fun onPause() {
+        falls?.interrupt()
         voiceSetup?.monitor?.pause()
         sosGate.interrupt(this)
         ShakeAlert.focusLost()
@@ -137,6 +145,7 @@ class MainActivity : SosHost() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        falls = FallMonitor(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/fallTest"))
         voiceSetup = VoiceSetup(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/photo")
             .setMethodCallHandler { call, result ->
@@ -228,12 +237,14 @@ class MainActivity : SosHost() {
                         } else result.success(GuardianService.allowed(this))
                         return@setMethodCallHandler
                     }
+                    "fall" -> falls?.toggle(call.arguments == true, false)
+                    "confirmLiveFall" -> falls?.toggle(call.arguments == true, true)
                     "motion", "background" -> Guardian.configure(call.method, call.arguments == true)
                     "sensitivity" -> Guardian.sensitivity(call.arguments as? String ?: "")
                     "state" -> Unit
                     else -> return@setMethodCallHandler result.notImplemented()
                 }
-                result.success(Guardian.state())
+                result.success(Guardian.state() + (falls?.state() ?: emptyMap()))
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "guardme/refresh")
             .setMethodCallHandler { call, result ->
